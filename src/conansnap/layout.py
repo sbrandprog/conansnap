@@ -1,0 +1,49 @@
+import os
+import tempfile
+import uuid
+from dataclasses import dataclass
+from pathlib import Path
+
+from conansnap.config.loader import LoadedConfig
+
+
+@dataclass(frozen=True)
+class ExportLayout:
+    export_id: str
+    output: Path
+    staging: Path
+    conan_home: Path
+    conan_home_is_explicit: bool
+    verify_root: Path
+    debug_base: Path
+    debug_root: Path | None
+
+    @classmethod
+    def create(cls, loaded: LoadedConfig, temp_root: Path | None = None) -> "ExportLayout":
+        export_id = uuid.uuid4().hex
+        selected_temp_root = (
+            Path(temp_root) if temp_root is not None else Path(tempfile.gettempdir())
+        )
+        selected_temp_root = Path(os.path.abspath(selected_temp_root))
+
+        config = loaded.config
+        output = Path(config.output)
+        conan_home_is_explicit = config.conan_home.path is not None
+        conan_home = (
+            Path(config.conan_home.path)
+            if config.conan_home.path is not None
+            else selected_temp_root / f"conansnap-home-{export_id}"
+        )
+        debug_base = output.with_name(f"{output.name}.conansnap-debug")
+        debug_root = debug_base / export_id if config.debug.enabled else None
+
+        return cls(
+            export_id=export_id,
+            output=output,
+            staging=selected_temp_root / f"conansnap-staging-{export_id}",
+            conan_home=conan_home,
+            conan_home_is_explicit=conan_home_is_explicit,
+            verify_root=selected_temp_root / f"conansnap verify {export_id}",
+            debug_base=debug_base,
+            debug_root=debug_root,
+        )
