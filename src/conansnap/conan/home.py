@@ -2,6 +2,7 @@ import os
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from importlib import resources
 from pathlib import Path
 
 from conansnap.conan.commands import ConanCommandRunner
@@ -43,6 +44,14 @@ class ConanHomeSession:
         except OSError as exc:
             raise ExportError(f"Failed to create CONAN_HOME marker {self.marker}: {exc}") from exc
         self.initialized_now = True
+
+    def install_tracing_hook(self) -> Path:
+        hook_path = self.path / "extensions" / "hooks" / "hook_conansnap.py"
+        self.register_temporary_path(hook_path)
+        hook_path.parent.mkdir(parents=True, exist_ok=True)
+        hook_source = resources.files("conansnap.resources").joinpath("hooks/hook_conansnap.py")
+        hook_path.write_text(hook_source.read_text(encoding="utf-8"), encoding="utf-8")
+        return hook_path
 
     def register_temporary_path(self, path: Path) -> None:
         temporary_path = path if path.is_absolute() else self.path / path

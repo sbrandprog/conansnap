@@ -31,8 +31,7 @@ class ConanCommandRunner:
             raise ExportError("Conan executable was not found in the exporter environment")
         return executable
 
-    def run(self, arguments: list[str], home: Path) -> ConanCommandResult:
-        command = [self._executable(), *arguments]
+    def _execute(self, command: list[str], arguments: list[str], home: Path) -> ConanCommandResult:
         environment = os.environ.copy()
         environment["CONAN_HOME"] = str(home)
         try:
@@ -61,3 +60,18 @@ class ConanCommandRunner:
                 message = f"{message}\n{details}"
             raise ExportError(message)
         return result
+
+    def run(self, arguments: list[str], home: Path) -> ConanCommandResult:
+        return self._execute([self._executable(), *arguments], arguments, home)
+
+    def run_traced(self, arguments: list[str], home: Path, trace_path: Path) -> ConanCommandResult:
+        command = [
+            sys.executable,
+            "-m",
+            "conansnap.conan.wrapper",
+            "--trace",
+            str(trace_path),
+            "--",
+            *arguments,
+        ]
+        return self._execute(command, arguments, home)
