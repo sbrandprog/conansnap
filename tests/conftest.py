@@ -21,6 +21,16 @@ def config_data() -> dict[str, Any]:
 
 
 @pytest.fixture
+def export_data(config_data: dict[str, Any]) -> dict[str, Any]:
+    config_data["project"] = {
+        "recipe": "./project/conanfile.py",
+        "source_root": "./project",
+    }
+    config_data["output"] = "./output/snapshot"
+    return config_data
+
+
+@pytest.fixture
 def make_config_file(tmp_path: Path):
     def make(data: Any, name: str = "conansnap.yaml") -> Path:
         path = tmp_path / name

@@ -8,6 +8,7 @@ from pathlib import Path
 from conansnap.config.loader import load_config
 from conansnap.errors import ConansnapError
 from conansnap.layout import ExportLayout
+from conansnap.platforms.current import current_platform
 from conansnap.workflow import run_export
 
 
@@ -40,8 +41,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         config_path = select_config_path(args.config)
         loaded = load_config(config_path)
-        layout = ExportLayout.create(loaded)
-        snapshot_path = run_export(loaded, layout)
+        platform = current_platform()
+        layout = ExportLayout.create(loaded, platform=platform)
+        snapshot_path = run_export(loaded, layout, platform)
     except ConansnapError as exc:
         print(f"conansnap: error: {exc}", file=sys.stderr)
         return exc.exit_code

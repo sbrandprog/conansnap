@@ -1,0 +1,102 @@
+import os
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from conansnap.conan.commands import ConanCommandRunner
+from conansnap.config.loader import LoadedConfig
+from conansnap.config.models import ConanHomeConfig
+from conansnap.errors import ExportError
+from conansnap.layout import ExportLayout
+from conansnap.platforms.base import PlatformAdapter, PlatformLock
+
+HOME_MARKER = "__conansnap_home__"
+
+
+@dataclass
+class ConanHomeSession:
+    path: Path
+    runner: ConanCommandRunner
+    lock: PlatformLock | None = None
+    initialized_now: bool = False
+    temporary_paths: list[Path] = field(default_factory=list)
+
+    @property
+    def marker(self) -> Path:
+        return self.path / HOME_MARKER
+
+    def initialize(self, config: ConanHomeConfig) -> None:
+        if self.marker.exists():
+            if not self.marker.is_file():
+                raise ExportError(f"CONAN_HOME marker is not a file: {self.marker}")
+            self.initialized_now = False
+            return
+
+        for source in config.config_install:
+            arguments = ["config", "install", source.source, "--type", source.type]
+            if source.args is not None:
+                arguments.extend(["--args", source.args])
+            self.runner.run(arguments, self.path)
+        try:
+            self.marker.write_text("", encoding="utf-8")
+        except OSError as exc:
+            raise ExportError(f"Failed to create CONAN_HOME marker {self.marker}: {exc}") from exc
+        self.initialized_now = True
+
+    def register_temporary_path(self, path: Path) -> None:
+        temporary_path = path if path.is_absolute() else self.path / path
+        temporary_path = Path(os.path.abspath(temporary_path))
+        try:
+            temporary_path.relative_to(self.path)
+        except ValueError as exc:
+            raise ExportError(f"Temporary CONAN_HOME path is outside home: {path}") from exc
+        if temporary_path == self.path or temporary_path == self.marker:
+            raise ExportError(f"Refusing to register protected CONAN_HOME path: {path}")
+        self.temporary_paths.append(temporary_path)
+
+    def cleanup(self) -> None:
+        try:
+            for path in reversed(self.temporary_paths):
+                if path.is_symlink() or (path.exists() and not path.is_dir()):
+                    path.unlink(missing_ok=True)
+                elif path.is_dir():
+                    if any(path.iterdir()):
+                        raise ExportError(f"Temporary CONAN_HOME directory is not empty: {path}")
+                    path.rmdir()
+        except OSError as exc:
+            raise ExportError(f"Failed to clean CONAN_HOME {self.path}: {exc}") from exc
+        self.temporary_paths.clear()
+
+
+def _ensure_home_root(path: Path) -> None:
+    if path.exists():
+        if not path.is_dir():
+            raise ExportError(f"CONAN_HOME is not a directory: {path}")
+        return
+    try:
+        path.mkdir(parents=True, exist_ok=False)
+    except OSError as exc:
+        raise ExportError(f"Failed to create CONAN_HOME {path}: {exc}") from exc
+
+
+@contextmanager
+def conan_home_session(
+    loaded: LoadedConfig,
+    layout: ExportLayout,
+    platform: PlatformAdapter,
+    runner: ConanCommandRunner | None = None,
+) -> Iterator[ConanHomeSession]:
+    home = layout.conan_home
+    _ensure_home_root(home)
+    lock = platform.lock_for(home)
+    lock.acquire()
+    session = ConanHomeSession(path=home, runner=runner or ConanCommandRunner(), lock=lock)
+    try:
+        session.initialize(loaded.config.conan_home)
+        yield session
+    finally:
+        try:
+            session.cleanup()
+        finally:
+            lock.release()

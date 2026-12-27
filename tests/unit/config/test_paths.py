@@ -17,7 +17,9 @@ def test_local_paths_are_resolved_from_config_directory(
             {"source": "./config-dir", "type": "dir"},
             {"source": "./config-file", "type": "file"},
             {"source": "https://example.invalid/config.git", "type": "git"},
+            {"source": "./local-repository", "type": "git"},
             {"source": "https://example.invalid/config.tgz", "type": "url"},
+            {"source": "./local-config.tgz", "type": "url"},
         ],
     }
     config_data["prerequisites"] = {
@@ -38,7 +40,9 @@ def test_local_paths_are_resolved_from_config_directory(
     assert sources[0].source == str(tmp_path / "config-dir")
     assert sources[1].source == str(tmp_path / "config-file")
     assert sources[2].source == "https://example.invalid/config.git"
-    assert sources[3].source == "https://example.invalid/config.tgz"
+    assert sources[3].source == str(tmp_path / "local-repository")
+    assert sources[4].source == "https://example.invalid/config.tgz"
+    assert sources[5].source == str(tmp_path / "local-config.tgz")
     assert config.prerequisites.system_roots == [str(tmp_path / "sysroot")]
     assert config.prerequisites.dependencies[0].roots == [str(tmp_path / "openssl")]
 

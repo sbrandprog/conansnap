@@ -1,7 +1,20 @@
 import os
+import re
 from pathlib import Path
 
-from conansnap.config.models import ConansnapConfig
+from conansnap.config.models import ConansnapConfig, ConfigInstallSource
+
+_REMOTE_GIT_SOURCE = re.compile(r"^[^/\\]+@[^/\\]+:")
+
+
+def is_local_config_install_source(source: ConfigInstallSource) -> bool:
+    if source.type in {"dir", "file"}:
+        return True
+    if "://" in source.source:
+        return False
+    if source.type == "git" and _REMOTE_GIT_SOURCE.match(source.source) is not None:
+        return False
+    return True
 
 
 def absolute_path(value: str | Path, base_dir: Path) -> Path:
@@ -43,7 +56,7 @@ def resolve_config_paths(config: ConansnapConfig, config_dir: Path) -> Conansnap
         resolved.conan_home.path = str(absolute_path(resolved.conan_home.path, config_dir))
 
     for source in resolved.conan_home.config_install:
-        if source.type in {"dir", "file"}:
+        if is_local_config_install_source(source):
             source.source = str(absolute_path(source.source, config_dir))
 
     resolved.prerequisites.system_roots = [

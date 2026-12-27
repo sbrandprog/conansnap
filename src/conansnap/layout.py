@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from conansnap.config.loader import LoadedConfig
+from conansnap.platforms.base import PlatformAdapter
 
 
 @dataclass(frozen=True)
@@ -19,11 +20,19 @@ class ExportLayout:
     debug_root: Path | None
 
     @classmethod
-    def create(cls, loaded: LoadedConfig, temp_root: Path | None = None) -> "ExportLayout":
+    def create(
+        cls,
+        loaded: LoadedConfig,
+        temp_root: Path | None = None,
+        platform: PlatformAdapter | None = None,
+    ) -> "ExportLayout":
         export_id = uuid.uuid4().hex
-        selected_temp_root = (
-            Path(temp_root) if temp_root is not None else Path(tempfile.gettempdir())
-        )
+        if temp_root is not None:
+            selected_temp_root = Path(temp_root)
+        elif platform is not None:
+            selected_temp_root = platform.temporary_root()
+        else:
+            selected_temp_root = Path(tempfile.gettempdir())
         selected_temp_root = Path(os.path.abspath(selected_temp_root))
 
         config = loaded.config
@@ -34,7 +43,7 @@ class ExportLayout:
             if config.conan_home.path is not None
             else selected_temp_root / f"conansnap-home-{export_id}"
         )
-        debug_base = output.with_name(f"{output.name}.conansnap-debug")
+        debug_base = output.parent / f"{output.name}.conansnap-debug"
         debug_root = debug_base / export_id if config.debug.enabled else None
 
         return cls(
