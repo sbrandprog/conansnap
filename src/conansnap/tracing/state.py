@@ -2,6 +2,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 
+from conansnap.capture.staging import CaptureStaging
 from conansnap.model.graph import NodeContext
 from conansnap.tracing.recorder import TraceRecorder
 
@@ -9,6 +10,8 @@ from conansnap.tracing.recorder import TraceRecorder
 @dataclass
 class TraceState:
     recorder: TraceRecorder
+    capture: CaptureStaging | None = None
+    main_source_root: str | None = None
     node: NodeContext | None = None
     phase: str | None = None
     operation_depth: int = 0

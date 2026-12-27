@@ -1,3 +1,4 @@
+import hashlib
 from dataclasses import dataclass
 from typing import Any
 
@@ -12,6 +13,19 @@ class NodeContext:
     build_folder: str | None
     generators_folder: str | None
     package_folder: str | None
+    consumer: bool = False
+
+    @property
+    def stable_id(self) -> str:
+        if self.consumer:
+            return "main"
+        identity = "\0".join([self.reference, self.package_id or "", self.context])
+        digest = hashlib.sha256(identity.encode("utf-8")).hexdigest()[:20]
+        return f"node-{digest}"
+
+    @property
+    def identity(self) -> tuple[str, str | None, str, bool]:
+        return self.reference, self.package_id, self.context, self.consumer
 
     @classmethod
     def from_conanfile(cls, conanfile: Any) -> "NodeContext":
@@ -41,4 +55,5 @@ class NodeContext:
             build_folder=folder("build_folder"),
             generators_folder=folder("generators_folder"),
             package_folder=folder("package_folder"),
+            consumer=bool(getattr(conanfile, "_conan_is_consumer", False)),
         )

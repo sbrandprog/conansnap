@@ -23,3 +23,22 @@ class CommandOperation:
         record = asdict(self)
         record["kind"] = "command"
         return record
+
+    @classmethod
+    def from_record(cls, record: dict[str, Any]) -> "CommandOperation":
+        if record.get("kind") != "command":
+            raise ValueError(f"Unsupported trace operation kind: {record.get('kind')}")
+        return cls(
+            operation_id=record["operation_id"],
+            sequence=record["sequence"],
+            node=NodeContext(**record["node"]),
+            phase=record["phase"],
+            command=record["command"],
+            cwd=record["cwd"],
+            environment=dict(record["environment"]),
+            shell=record["shell"],
+            scope=record["scope"],
+            ignore_errors=record["ignore_errors"],
+            quiet=record["quiet"],
+            return_code=record["return_code"],
+        )

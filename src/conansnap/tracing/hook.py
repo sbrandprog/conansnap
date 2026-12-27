@@ -1,15 +1,39 @@
 from functools import wraps
+from pathlib import Path
 from typing import Any, cast
 
+from conansnap.errors import ExportError
 from conansnap.model.graph import NodeContext
 from conansnap.tracing.state import get_tracing_state
+
+
+def _validate_main_source(node: NodeContext) -> None:
+    state = get_tracing_state()
+    if (
+        state is None
+        or not node.consumer
+        or state.main_source_root is None
+        or node.source_folder is None
+    ):
+        return
+    expected = Path(state.main_source_root).resolve(strict=False)
+    actual = Path(node.source_folder).resolve(strict=False)
+    if actual != expected:
+        raise ExportError(
+            f"Main project source root mismatch: configured {expected}, actual {actual}"
+        )
 
 
 def _enter(conanfile: Any, phase: str) -> None:
     state = get_tracing_state()
     if state is None:
         return
-    state.enter_phase(NodeContext.from_conanfile(conanfile), phase)
+    node = NodeContext.from_conanfile(conanfile)
+    _validate_main_source(node)
+    if state.capture is not None:
+        with state.suspended():
+            state.capture.record_phase(node, phase)
+    state.enter_phase(node, phase)
     method = getattr(conanfile, phase, None)
     if not callable(method) or getattr(method, "__conansnap_phase_wrapper__", False):
         return
@@ -31,12 +55,27 @@ def _reset() -> None:
         state.reset()
 
 
+def _capture_source(conanfile: Any) -> None:
+    state = get_tracing_state()
+    if state is not None and state.capture is not None:
+        with state.suspended():
+            state.capture.capture_source(NodeContext.from_conanfile(conanfile))
+
+
+def _capture_generated(conanfile: Any) -> None:
+    state = get_tracing_state()
+    if state is not None and state.capture is not None:
+        with state.suspended():
+            state.capture.capture_generated(NodeContext.from_conanfile(conanfile))
+
+
 def pre_source(conanfile: Any) -> None:
     _enter(conanfile, "source")
 
 
 def post_source(conanfile: Any) -> None:
     _reset()
+    _capture_source(conanfile)
 
 
 def pre_generate(conanfile: Any) -> None:
@@ -45,9 +84,11 @@ def pre_generate(conanfile: Any) -> None:
 
 def post_generate(conanfile: Any) -> None:
     _reset()
+    _capture_generated(conanfile)
 
 
 def pre_build(conanfile: Any) -> None:
+    _capture_source(conanfile)
     _enter(conanfile, "build")
 
 
@@ -60,6 +101,7 @@ def post_build_fail(conanfile: Any) -> None:
 
 
 def pre_package(conanfile: Any) -> None:
+    _capture_source(conanfile)
     _enter(conanfile, "package")
 
 

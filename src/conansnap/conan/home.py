@@ -19,6 +19,7 @@ HOME_MARKER = "__conansnap_home__"
 class ConanHomeSession:
     path: Path
     runner: ConanCommandRunner
+    export_id: str = "session"
     lock: PlatformLock | None = None
     initialized_now: bool = False
     temporary_paths: list[Path] = field(default_factory=list)
@@ -46,7 +47,7 @@ class ConanHomeSession:
         self.initialized_now = True
 
     def install_tracing_hook(self) -> Path:
-        hook_path = self.path / "extensions" / "hooks" / "hook_conansnap.py"
+        hook_path = self.path / "extensions" / "hooks" / f"hook_conansnap_{self.export_id}.py"
         self.register_temporary_path(hook_path)
         hook_path.parent.mkdir(parents=True, exist_ok=True)
         hook_source = resources.files("conansnap.resources").joinpath("hooks/hook_conansnap.py")
@@ -100,7 +101,12 @@ def conan_home_session(
     _ensure_home_root(home)
     lock = platform.lock_for(home)
     lock.acquire()
-    session = ConanHomeSession(path=home, runner=runner or ConanCommandRunner(), lock=lock)
+    session = ConanHomeSession(
+        path=home,
+        runner=runner or ConanCommandRunner(),
+        export_id=layout.export_id,
+        lock=lock,
+    )
     try:
         session.initialize(loaded.config.conan_home)
         yield session

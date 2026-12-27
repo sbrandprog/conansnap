@@ -75,3 +75,23 @@ class ConanCommandRunner:
             *arguments,
         ]
         return self._execute(command, arguments, home)
+
+    def run_capture(
+        self,
+        arguments: list[str],
+        home: Path,
+        staging_root: Path,
+        main_source_root: Path,
+    ) -> ConanCommandResult:
+        command = [
+            sys.executable,
+            "-m",
+            "conansnap.conan.wrapper",
+            "--staging",
+            str(staging_root),
+            "--main-source-root",
+            str(main_source_root),
+            "--",
+            *arguments,
+        ]
+        return self._execute(command, arguments, home)

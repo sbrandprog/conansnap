@@ -97,6 +97,23 @@ def test_temporary_files_are_cleaned_but_marker_is_preserved(
     assert session.marker.is_file()
 
 
+def test_tracing_hook_is_unique_and_preserves_permanent_hooks(
+    export_data: dict[str, Any], make_config_file: Any, tmp_path: Path
+) -> None:
+    loaded, layout = make_context(export_data, make_config_file, tmp_path)
+
+    with conan_home_session(loaded, layout, UnixPlatform(), runner=FakeRunner()) as session:
+        permanent = session.path / "extensions" / "hooks" / "hook_conansnap.py"
+        permanent.parent.mkdir(parents=True, exist_ok=True)
+        permanent.write_text("permanent", encoding="utf-8")
+        temporary = session.install_tracing_hook()
+        assert temporary.name == f"hook_conansnap_{layout.export_id}.py"
+        assert temporary != permanent
+
+    assert not temporary.exists()
+    assert permanent.read_text(encoding="utf-8") == "permanent"
+
+
 def test_temporary_path_outside_home_is_rejected(
     export_data: dict[str, Any], make_config_file: Any, tmp_path: Path
 ) -> None:

@@ -5,6 +5,7 @@ from pathlib import Path
 
 from packaging.version import Version
 
+from conansnap.capture.staging import CaptureStaging
 from conansnap.errors import ConansnapError, ExportError
 from conansnap.tracing.preload import install_preload
 from conansnap.tracing.recorder import TraceRecorder
@@ -21,10 +22,34 @@ def validate_runtime() -> None:
         raise ExportError(f"Unsupported Conan version {version}; expected >=2.33.0,<3.0.0")
 
 
-def run_conan(arguments: list[str], trace_path: Path) -> int:
+def run_conan(
+    arguments: list[str],
+    trace_path: Path | None = None,
+    staging_root: Path | None = None,
+    main_source_root: Path | None = None,
+) -> int:
     validate_runtime()
-    recorder = TraceRecorder(trace_path)
-    configure_tracing(TraceState(recorder=recorder))
+    capture: CaptureStaging | None
+    if staging_root is not None:
+        if trace_path is not None:
+            raise ExportError("Trace path and staging root are mutually exclusive")
+        capture = CaptureStaging(staging_root)
+        recorder = capture.recorder
+    elif trace_path is not None:
+        if main_source_root is not None:
+            raise ExportError("Main source root requires staging capture mode")
+        capture = None
+        recorder = TraceRecorder(trace_path)
+    else:
+        raise ExportError("Either trace path or staging root is required")
+
+    configure_tracing(
+        TraceState(
+            recorder=recorder,
+            capture=capture,
+            main_source_root=str(main_source_root) if main_source_root else None,
+        )
+    )
     try:
         install_preload()
         from conan.cli.cli import main as conan_main
@@ -43,7 +68,10 @@ def run_conan(arguments: list[str], trace_path: Path) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="conansnap-conan-wrapper")
-    parser.add_argument("--trace", required=True, type=Path)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--trace", type=Path)
+    mode.add_argument("--staging", type=Path)
+    parser.add_argument("--main-source-root", type=Path)
     parser.add_argument("conan_args", nargs=argparse.REMAINDER)
     return parser
 
@@ -54,7 +82,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     if conan_args and conan_args[0] == "--":
         conan_args.pop(0)
     try:
-        return run_conan(conan_args, args.trace)
+        return run_conan(
+            conan_args,
+            trace_path=args.trace,
+            staging_root=args.staging,
+            main_source_root=args.main_source_root,
+        )
     except ConansnapError as exc:
         print(f"conansnap wrapper: error: {exc}", file=sys.stderr)
         return exc.exit_code

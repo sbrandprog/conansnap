@@ -1,0 +1,71 @@
+import json
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from conansnap.model.graph import NodeContext
+from conansnap.model.trace import CommandOperation
+
+
+@dataclass(frozen=True)
+class PhaseEvent:
+    event_id: str
+    sequence: int
+    node: NodeContext
+    phase: str
+
+    def to_record(self) -> dict[str, Any]:
+        return {
+            "event_id": self.event_id,
+            "sequence": self.sequence,
+            "node": self.node.__dict__.copy(),
+            "phase": self.phase,
+        }
+
+    @classmethod
+    def from_record(cls, record: dict[str, Any]) -> "PhaseEvent":
+        return cls(
+            event_id=record["event_id"],
+            sequence=record["sequence"],
+            node=NodeContext(**record["node"]),
+            phase=record["phase"],
+        )
+
+
+@dataclass(frozen=True)
+class RawCapture:
+    staging_root: Path
+    operations: tuple[CommandOperation, ...]
+    phase_events: tuple[PhaseEvent, ...]
+    sources: dict[str, Path]
+    generated: dict[str, Path]
+    graph_path: Path
+    build_order_path: Path
+    lockfile_path: Path
+
+    @classmethod
+    def load(cls, staging_root: Path) -> "RawCapture":
+        operations = tuple(
+            CommandOperation.from_record(json.loads(line))
+            for line in (staging_root / "trace.jsonl").read_text(encoding="utf-8").splitlines()
+            if line
+        )
+        phase_events = tuple(
+            PhaseEvent.from_record(json.loads(line))
+            for line in (staging_root / "events.jsonl").read_text(encoding="utf-8").splitlines()
+            if line
+        )
+        sources_root = staging_root / "sources"
+        generated_root = staging_root / "generated"
+        sources = {path.name: path for path in sources_root.iterdir() if path.is_dir()}
+        generated = {path.name: path for path in generated_root.iterdir() if path.is_dir()}
+        return cls(
+            staging_root=staging_root,
+            operations=operations,
+            phase_events=phase_events,
+            sources=sources,
+            generated=generated,
+            graph_path=staging_root / "metadata" / "graph.json",
+            build_order_path=staging_root / "metadata" / "build-order.json",
+            lockfile_path=staging_root / "metadata" / "conan.lock",
+        )
