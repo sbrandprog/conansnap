@@ -11,6 +11,7 @@ from conansnap.config.loader import load_config
 from conansnap.errors import ExportError
 from conansnap.layout import ExportLayout
 from conansnap.platforms.unix import UnixPlatform
+from conansnap.replay.planner import build_replay_plan
 
 pytestmark = pytest.mark.integration
 
@@ -122,6 +123,14 @@ def test_single_conan_build_creates_raw_capture(
 
     graph = json.loads(capture.graph_path.read_text(encoding="utf-8"))
     assert any(node.get("recipe") == "Consumer" for node in graph["graph"]["nodes"].values())
+
+    plan = build_replay_plan(loaded, capture, layout, UnixPlatform())
+    replay_node = plan.nodes["main"]
+    assert replay_node.root_ids["source"] == replay_node.root_ids["build"]
+    assert replay_node.root_ids["source"] == replay_node.root_ids["generators"]
+    assert plan.phases[0].operations[0].cwd.startswith("@@SNAPSHOT_ROOT:main-shared-")
+    relocated_toolchain = replay_node.generated_source / "conan_toolchain.cmake"
+    assert str(tmp_path / "recipe") not in relocated_toolchain.read_text(encoding="utf-8")
 
 
 def test_actual_main_source_root_mismatch_fails_before_build_commands(

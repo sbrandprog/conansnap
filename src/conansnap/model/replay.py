@@ -1,0 +1,67 @@
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
+
+from conansnap.model.graph import NodeContext
+
+
+@dataclass(frozen=True)
+class SnapshotRootMapping:
+    identifier: str
+    original_root: Path
+    snapshot_path: PurePosixPath
+
+
+@dataclass(frozen=True)
+class ExternalRootMapping:
+    identifier: str
+    original_root: Path
+
+
+@dataclass(frozen=True)
+class ReplayCommand:
+    original_operation_id: str
+    command: str
+    cwd: str
+    environment: dict[str, str]
+    shell: bool
+    scope: str
+    ignore_errors: bool
+    quiet: bool
+    return_code: int
+    cpack: bool = False
+    install: bool = False
+
+
+@dataclass(frozen=True)
+class ReplayNode:
+    node: NodeContext
+    frozen_source: Path
+    generated_source: Path | None
+    root_ids: dict[str, str]
+
+    @property
+    def identifier(self) -> str:
+        return self.node.stable_id
+
+
+@dataclass(frozen=True)
+class ReplayPhase:
+    node_id: str
+    phase: str
+    operations: tuple[ReplayCommand, ...]
+
+
+@dataclass(frozen=True)
+class ArtifactPlan:
+    globs: tuple[str, ...]
+    build_roots: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class ReplayPlan:
+    derived_root: Path
+    snapshot_roots: tuple[SnapshotRootMapping, ...]
+    external_roots: tuple[ExternalRootMapping, ...]
+    nodes: dict[str, ReplayNode]
+    phases: tuple[ReplayPhase, ...]
+    artifacts: ArtifactPlan
