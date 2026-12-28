@@ -5,6 +5,9 @@ from conansnap.conan.metadata import (
     ConanInvocation,
     MetadataPaths,
     capture_metadata,
+    parse_build_order_metadata,
+    parse_graph_metadata,
+    validate_capture_graph,
     verify_main_source_root,
 )
 from conansnap.conan.wrapper import validate_runtime
@@ -49,4 +52,8 @@ def capture_project(
     for path in (metadata_paths.graph, metadata_paths.build_order, metadata_paths.lockfile):
         if not path.is_file():
             raise ExportError(f"Expected capture metadata was not created: {path}")
-    return RawCapture.load(layout.staging)
+    capture = RawCapture.load(layout.staging)
+    graph = parse_graph_metadata(metadata_paths.graph)
+    build_order = parse_build_order_metadata(metadata_paths.build_order)
+    validate_capture_graph(graph, build_order, capture)
+    return capture

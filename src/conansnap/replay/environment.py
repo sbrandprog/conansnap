@@ -10,6 +10,7 @@ def relocate_recorded_path(
     value: str,
     registry: RootRegistry,
     platform: PlatformAdapter,
+    preferred_node_id: str | None = None,
 ) -> str:
     elements: list[str] = []
     for element in value.split(os.pathsep):
@@ -19,7 +20,7 @@ def relocate_recorded_path(
         if not path.is_absolute():
             elements.append(element)
             continue
-        located = registry.locate(path)
+        located = registry.locate(path, preferred_node_id=preferred_node_id)
         if located is not None:
             elements.append(located.value)
     elements.extend(path.as_posix() for path in platform.system_path())
@@ -30,13 +31,18 @@ def replay_environment(
     recorded: dict[str, str],
     registry: RootRegistry,
     platform: PlatformAdapter,
+    preferred_node_id: str | None = None,
 ) -> dict[str, str]:
     environment: dict[str, str] = {}
     for name, value in recorded.items():
         if name in {"CONAN_HOME", "PWD"}:
             continue
         if name == "PATH":
-            environment[name] = relocate_recorded_path(value, registry, platform)
+            environment[name] = relocate_recorded_path(
+                value, registry, platform, preferred_node_id
+            )
         else:
-            environment[name] = relocate_plain_text(value, registry)
+            environment[name] = relocate_plain_text(
+                value, registry, preferred_node_id
+            )
     return environment

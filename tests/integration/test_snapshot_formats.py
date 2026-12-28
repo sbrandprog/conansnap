@@ -185,14 +185,16 @@ def test_generated_formats_and_read_only_modes_survive_relocation(
     assert (snapshot / "out/artifact/bracket.tar.gz").read_bytes() == b"bracket"
     assert (work / "build/shell-output.txt").read_bytes() == b"shell"
     assert f"set(BRACKET_OUTPUT [=[{work}/build/bracket.tar.gz]=])" in (
-        work / "generators/unquoted.cmake"
+        work / "build/generators/unquoted.cmake"
     ).read_text(encoding="utf-8")
-    materialized_json = json.loads((work / "generators/values.json").read_text(encoding="utf-8"))
+    materialized_json = json.loads(
+        (work / "build/generators/values.json").read_text(encoding="utf-8")
+    )
     assert materialized_json["output"] == str(work / "build/json output.txt")
-    assert (work / "generators/unchanged.txt").read_text(encoding="utf-8") == "unchanged\n"
-    assert stat.S_IMODE((work / "generators/unchanged.txt").stat().st_mode) == 0o444
-    assert stat.S_IMODE((work / "generators/unquoted.cmake").stat().st_mode) == 0o444
-    assert stat.S_IMODE((work / "generators/emit.bash").stat().st_mode) == 0o555
+    assert (work / "build/generators/unchanged.txt").read_text(encoding="utf-8") == "unchanged\n"
+    assert stat.S_IMODE((work / "build/generators/unchanged.txt").stat().st_mode) == 0o444
+    assert stat.S_IMODE((work / "build/generators/unquoted.cmake").stat().st_mode) == 0o444
+    assert stat.S_IMODE((work / "build/generators/emit.bash").stat().st_mode) == 0o555
     assert "@@SNAPSHOT_ROOT:main-build@@" in (
         snapshot / "generated/main/values.json"
     ).read_text(encoding="utf-8")

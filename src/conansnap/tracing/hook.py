@@ -69,6 +69,27 @@ def _capture_generated(conanfile: Any) -> None:
             state.capture.capture_generated(NodeContext.from_conanfile(conanfile))
 
 
+def _capture_dependency_aliases(conanfile: Any) -> None:
+    state = get_tracing_state()
+    if state is None or state.capture is None:
+        return
+    dependencies = getattr(conanfile, "dependencies", None)
+    if dependencies is None:
+        return
+    try:
+        values = list(dependencies.values())
+    except Exception:
+        return
+    with state.suspended():
+        for dependency in values:
+            folder = getattr(dependency, "package_folder", None)
+            if folder is None:
+                continue
+            raw = getattr(dependency, "_conanfile", dependency)
+            node = NodeContext.from_conanfile(raw)
+            state.capture.record_package_alias(node, str(folder))
+
+
 def pre_source(conanfile: Any) -> None:
     _enter(conanfile, "source")
 
@@ -79,6 +100,8 @@ def post_source(conanfile: Any) -> None:
 
 
 def pre_generate(conanfile: Any) -> None:
+    _capture_source(conanfile)
+    _capture_dependency_aliases(conanfile)
     _enter(conanfile, "generate")
 
 
@@ -89,6 +112,7 @@ def post_generate(conanfile: Any) -> None:
 
 def pre_build(conanfile: Any) -> None:
     _capture_source(conanfile)
+    _capture_dependency_aliases(conanfile)
     _enter(conanfile, "build")
 
 

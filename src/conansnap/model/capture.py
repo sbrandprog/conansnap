@@ -1,5 +1,5 @@
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -43,6 +43,7 @@ class RawCapture:
     graph_path: Path
     build_order_path: Path
     lockfile_path: Path
+    package_aliases: dict[str, tuple[Path, ...]] = field(default_factory=dict)
 
     @classmethod
     def load(cls, staging_root: Path) -> "RawCapture":
@@ -65,6 +66,14 @@ class RawCapture:
         generated_root = staging_root / "generated"
         sources = {path.name: path for path in sources_root.iterdir() if path.is_dir()}
         generated = {path.name: path for path in generated_root.iterdir() if path.is_dir()}
+        aliases: dict[str, list[Path]] = {}
+        aliases_path = staging_root / "package_aliases.jsonl"
+        if aliases_path.is_file():
+            for line in aliases_path.read_text(encoding="utf-8").splitlines():
+                if not line:
+                    continue
+                record = json.loads(line)
+                aliases.setdefault(record["node_id"], []).append(Path(record["package_folder"]))
         return cls(
             staging_root=staging_root,
             operations=operations,
@@ -74,4 +83,5 @@ class RawCapture:
             graph_path=staging_root / "metadata" / "graph.json",
             build_order_path=staging_root / "metadata" / "build-order.json",
             lockfile_path=staging_root / "metadata" / "conan.lock",
+            package_aliases={key: tuple(value) for key, value in aliases.items()},
         )

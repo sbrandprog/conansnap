@@ -72,11 +72,38 @@ def _merge_nodes(capture: RawCapture) -> dict[str, NodeContext]:
     return merged
 
 
+def _snapshot_paths_for_node(
+    node_id: str,
+    groups: dict[Path, list[str]],
+) -> dict[Path, str]:
+    base_paths: dict[Path, str] = {}
+    shared_index = 0
+    for original, roles in groups.items():
+        if len(roles) == 1:
+            base_paths[original] = f"work/{node_id}/{roles[0]}"
+        else:
+            base_paths[original] = f"work/{node_id}/shared-{shared_index}"
+            shared_index += 1
+    assigned: dict[Path, str] = {}
+    for original in sorted(groups, key=lambda path: len(path.parts)):
+        parent_candidates = [
+            parent for parent in groups if parent != original and parent in original.parents
+        ]
+        if parent_candidates:
+            parent = max(parent_candidates, key=lambda path: len(path.parts))
+            relative = original.relative_to(parent)
+            assigned[original] = f"{assigned[parent]}/{relative.as_posix()}"
+        else:
+            assigned[original] = base_paths[original]
+    return assigned
+
+
 def _register_roots(
     loaded: LoadedConfig,
     layout: ExportLayout,
     platform: PlatformAdapter,
     nodes: dict[str, NodeContext],
+    package_aliases: dict[str, tuple[Path, ...]],
 ) -> tuple[
     RootRegistry,
     tuple[SnapshotRootMapping, ...],
@@ -88,9 +115,16 @@ def _register_roots(
     external_mappings: list[ExternalRootMapping] = []
     node_root_ids: dict[str, dict[str, str]] = {}
 
-    def add_snapshot(identifier: str, original: Path, snapshot_path: str) -> None:
+    def add_snapshot(
+        identifier: str,
+        original: Path,
+        snapshot_path: str,
+        owner_node_id: str | None = None,
+    ) -> None:
         relative = PurePosixPath(snapshot_path)
-        registry.add_snapshot(identifier, original, relative)
+        registry.add_snapshot(
+            identifier, original, relative, owner_node_id=owner_node_id
+        )
         snapshot_mappings.append(SnapshotRootMapping(identifier, original, relative))
 
     for node_id, node in nodes.items():
@@ -107,19 +141,48 @@ def _register_roots(
                 groups.setdefault(original_root, []).append(role)
 
         node_root_ids[node_id] = {}
+        snapshot_paths = _snapshot_paths_for_node(node_id, groups)
         shared_index = 0
         for original_root, group_roles in groups.items():
             if len(group_roles) == 1:
-                role = group_roles[0]
-                identifier = f"{node_id}-{role}"
-                snapshot_path = f"work/{node_id}/{role}"
+                identifier = f"{node_id}-{group_roles[0]}"
             else:
                 identifier = f"{node_id}-shared-{shared_index}"
-                snapshot_path = f"work/{node_id}/shared-{shared_index}"
                 shared_index += 1
-            add_snapshot(identifier, original_root, snapshot_path)
+            add_snapshot(
+                identifier,
+                original_root,
+                snapshot_paths[original_root],
+                owner_node_id=node_id,
+            )
             for role in group_roles:
                 node_root_ids[node_id][role] = identifier
+
+        package_identifier = node_root_ids[node_id].get("package")
+        if package_identifier is not None:
+            package_mapping = next(
+                mapping
+                for mapping in snapshot_mappings
+                if mapping.identifier == package_identifier
+            )
+            for alias_index, alias_path in enumerate(package_aliases.get(node_id, ())):
+                canonical_alias = platform.canonical_path(alias_path)
+                if canonical_alias == package_mapping.original_root:
+                    continue
+                alias_identifier = f"{node_id}-package-alias-{alias_index}"
+                registry.add_snapshot(
+                    alias_identifier,
+                    canonical_alias,
+                    package_mapping.snapshot_path,
+                    owner_node_id=node_id,
+                )
+                snapshot_mappings.append(
+                    SnapshotRootMapping(
+                        alias_identifier,
+                        canonical_alias,
+                        package_mapping.snapshot_path,
+                    )
+                )
 
     add_snapshot(INSTALL_ROOT_ID, layout.output / "out" / "install", "out/install")
     add_snapshot("out-artifact", layout.output / "out" / "artifact", "out/artifact")
@@ -193,14 +256,15 @@ def _relocate_generated_text(
     text: str,
     text_format: GeneratedTextFormat,
     registry: RootRegistry,
+    node_id: str,
 ) -> str:
     if text_format == "shell":
-        return relocate_shell_text(text, registry)
+        return relocate_shell_text(text, registry, node_id)
     if text_format == "cmake":
-        return relocate_cmake_text(text, registry)
+        return relocate_cmake_text(text, registry, node_id)
     if text_format == "json":
-        return relocate_json_text(text, registry)
-    return relocate_plain_text(text, registry)
+        return relocate_json_text(text, registry, node_id)
+    return relocate_plain_text(text, registry, node_id)
 
 
 def _write_generated_text(path: Path, data: bytes) -> None:
@@ -219,10 +283,13 @@ def _relocate_generated(
     capture: RawCapture,
     registry: RootRegistry,
     derived_root: Path,
+    replay_node_ids: set[str],
 ) -> dict[str, _RelocatedGenerated]:
     relocated: dict[str, _RelocatedGenerated] = {}
     encoding = locale.getpreferredencoding(False)
     for node_id, source_root in capture.generated.items():
+        if node_id not in replay_node_ids:
+            continue
         ensure_no_symlinks(source_root, f"Generated tree for node {node_id}")
         destination = derived_root / "generated" / node_id
         destination.parent.mkdir(parents=True, exist_ok=True)
@@ -253,7 +320,14 @@ def _relocate_generated(
                     )
                 continue
             text_format = _generated_format(path, text)
-            transformed = _relocate_generated_text(text, text_format, registry)
+            try:
+                transformed = _relocate_generated_text(
+                    text, text_format, registry, node_id
+                )
+            except ExportError as exc:
+                raise ExportError(
+                    f"Failed to relocate generated template {path} for node {node_id}: {exc}"
+                ) from exc
             if transformed != text:
                 try:
                     encoded = transformed.encode(encoding)
@@ -278,7 +352,9 @@ def _install_build_roots(
         if not operation.node.consumer or kinds[operation.operation_id] != "install":
             continue
         build_root = cmake_build_root(operation, "install")
-        located = registry.relocate_with_root(build_root)
+        located = registry.relocate_with_root(
+            build_root, preferred_node_id=operation.node.stable_id
+        )
         if located is None:
             raise ExportError(
                 f"CMake install operation uses an unregistered build root {build_root}: "
@@ -295,13 +371,18 @@ def _relocate_command(
     platform: PlatformAdapter,
     install_roots: set[str],
 ) -> ReplayCommand:
+    node_id = operation.node.stable_id
     if operation.shell:
-        command = relocate_shell_text(operation.command, registry)
+        command = relocate_shell_text(operation.command, registry, node_id)
     else:
-        command = registry.relocate_path(Path(operation.command))
+        command = registry.relocate_path(
+            Path(operation.command), preferred_node_id=node_id
+        )
     if operation.shell and operation.node.consumer and kind == "configure":
         build_root = cmake_build_root(operation, kind)
-        located = registry.relocate_with_root(build_root)
+        located = registry.relocate_with_root(
+            build_root, preferred_node_id=node_id
+        )
         if located is not None and located.root.identifier in install_roots:
             command = append_install_prefix(command)
     if operation.shell and operation.node.consumer and kind == "install":
@@ -309,8 +390,10 @@ def _relocate_command(
     return ReplayCommand(
         original_operation_id=operation.operation_id,
         command=command,
-        cwd=registry.relocate_path(Path(operation.cwd)),
-        environment=replay_environment(operation.environment, registry, platform),
+        cwd=registry.relocate_path(Path(operation.cwd), preferred_node_id=node_id),
+        environment=replay_environment(
+            operation.environment, registry, platform, node_id
+        ),
         shell=operation.shell,
         scope=operation.scope,
         ignore_errors=operation.ignore_errors,
@@ -340,9 +423,9 @@ def build_replay_plan(
     validate_cpack_results(capture)
     merged_nodes = _merge_nodes(capture)
     replay_node_ids = {
-        event.node.stable_id
-        for event in capture.phase_events
-        if event.phase in {"build", "package"}
+        operation.node.stable_id
+        for operation in capture.operations
+        if operation.phase in {"build", "package"}
     }
     nodes = {node_id: node for node_id, node in merged_nodes.items() if node_id in replay_node_ids}
     for operation in capture.operations:
@@ -352,14 +435,14 @@ def build_replay_plan(
                 f"for node {operation.node.stable_id}"
             )
     registry, snapshot_mappings, external_mappings, node_root_ids = _register_roots(
-        loaded, layout, platform, nodes
+        loaded, layout, platform, nodes, capture.package_aliases
     )
     derived_root = layout.staging / "replay"
     try:
         derived_root.mkdir(parents=True, exist_ok=False)
     except OSError as exc:
         raise ExportError(f"Failed to create replay staging {derived_root}: {exc}") from exc
-    generated = _relocate_generated(capture, registry, derived_root)
+    generated = _relocate_generated(capture, registry, derived_root, replay_node_ids)
 
     kinds = {
         operation.operation_id: command_kind(operation)
@@ -390,6 +473,15 @@ def build_replay_plan(
         if event.phase not in {"build", "package"}:
             continue
         node_id = event.node.stable_id
+        if node_id not in replay_node_ids:
+            continue
+        phase_operations = tuple(
+            replay_operations[operation.operation_id]
+            for operation in capture.operations
+            if operation.node.stable_id == node_id and operation.phase == event.phase
+        )
+        if not phase_operations:
+            continue
         phase_key = (node_id, event.phase)
         if phase_key in seen_phases:
             raise ExportError(f"Duplicate replay phase {event.phase} for node {node_id}")
@@ -415,11 +507,6 @@ def build_replay_plan(
             replay_preparations.append(
                 ReplayPreparation(node_id, source_root_id, generators_root_id)
             )
-        phase_operations = tuple(
-            replay_operations[operation.operation_id]
-            for operation in capture.operations
-            if operation.node.stable_id == node_id and operation.phase == event.phase
-        )
         replay_phases.append(ReplayPhase(node_id, event.phase, phase_operations))
 
     return ReplayPlan(

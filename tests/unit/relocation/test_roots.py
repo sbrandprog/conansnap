@@ -40,3 +40,36 @@ def test_duplicate_snapshot_root_is_rejected(tmp_path: Path) -> None:
 
     with pytest.raises(ExportError, match="Ambiguous snapshot root"):
         registry.add_snapshot("build", root, PurePosixPath("work/build"))
+
+
+def test_node_owned_duplicate_snapshot_roots_resolve_by_owner(tmp_path: Path) -> None:
+    registry = RootRegistry()
+    shared = tmp_path / "shared-source"
+    registry.add_snapshot(
+        "node-one-source",
+        shared,
+        PurePosixPath("work/node-one/source"),
+        owner_node_id="node-one",
+    )
+    registry.add_snapshot(
+        "node-two-source",
+        shared,
+        PurePosixPath("work/node-two/source"),
+        owner_node_id="node-two",
+    )
+
+    assert registry.relocate_path(shared / "file", preferred_node_id="node-one") == (
+        "@@SNAPSHOT_ROOT:node-one-source@@/file"
+    )
+    assert registry.relocate_path(shared / "file", preferred_node_id="node-two") == (
+        "@@SNAPSHOT_ROOT:node-two-source@@/file"
+    )
+    assert [root.identifier for root in registry.roots_for("node-one")] == [
+        "node-one-source"
+    ]
+    assert [root.identifier for root in registry.roots_for("node-two")] == [
+        "node-two-source"
+    ]
+    assert [root.identifier for root in registry.roots_for("node-three")] == [
+        "node-one-source"
+    ]

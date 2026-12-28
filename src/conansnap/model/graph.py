@@ -4,6 +4,17 @@ from typing import Any
 
 
 @dataclass(frozen=True)
+class NodeKey:
+    reference: str
+    package_id: str | None
+    context: str
+
+    @classmethod
+    def from_context(cls, node: "NodeContext") -> "NodeKey":
+        return cls(node.reference, node.package_id, node.context)
+
+
+@dataclass(frozen=True)
 class NodeContext:
     reference: str
     package_id: str | None
@@ -14,6 +25,10 @@ class NodeContext:
     generators_folder: str | None
     package_folder: str | None
     consumer: bool = False
+
+    @property
+    def key(self) -> NodeKey:
+        return NodeKey.from_context(self)
 
     @property
     def stable_id(self) -> str:

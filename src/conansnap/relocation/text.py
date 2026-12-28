@@ -132,8 +132,12 @@ def _match_json_root(
     return None
 
 
-def relocate_plain_text(text: str, registry: RootRegistry) -> str:
-    roots = registry.roots
+def relocate_plain_text(
+    text: str,
+    registry: RootRegistry,
+    preferred_node_id: str | None = None,
+) -> str:
+    roots = registry.roots_for(preferred_node_id)
     output: list[str] = []
     cursor = 0
     index = 0
@@ -150,8 +154,12 @@ def relocate_plain_text(text: str, registry: RootRegistry) -> str:
     return "".join(output)
 
 
-def relocate_shell_text(text: str, registry: RootRegistry) -> str:
-    roots = registry.roots
+def relocate_shell_text(
+    text: str,
+    registry: RootRegistry,
+    preferred_node_id: str | None = None,
+) -> str:
+    roots = registry.roots_for(preferred_node_id)
     output: list[str] = []
     cursor = 0
     index = 0
@@ -210,8 +218,12 @@ def _bracket_close(text: str, index: int, equals: int) -> int | None:
     return None
 
 
-def relocate_cmake_text(text: str, registry: RootRegistry) -> str:
-    roots = registry.roots
+def relocate_cmake_text(
+    text: str,
+    registry: RootRegistry,
+    preferred_node_id: str | None = None,
+) -> str:
+    roots = registry.roots_for(preferred_node_id)
     output: list[str] = []
     cursor = 0
     index = 0
@@ -267,8 +279,12 @@ def relocate_cmake_text(text: str, registry: RootRegistry) -> str:
     return "".join(output)
 
 
-def relocate_json_text(text: str, registry: RootRegistry) -> str:
-    roots = registry.roots
+def relocate_json_text(
+    text: str,
+    registry: RootRegistry,
+    preferred_node_id: str | None = None,
+) -> str:
+    roots = registry.roots_for(preferred_node_id)
     output: list[str] = []
     cursor = 0
     index = 0
