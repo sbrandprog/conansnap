@@ -5,6 +5,7 @@ from pydantic import ValidationError
 
 from conansnap.config.models import (
     ArtifactsConfig,
+    CleanupConfig,
     CleanupRule,
     CleanupSelector,
     ConansnapConfig,
@@ -21,6 +22,32 @@ def test_cleanup_rule_requires_exactly_one_engine(data: dict[str, Any]) -> None:
 def test_cleanup_rule_rejects_invalid_regex() -> None:
     with pytest.raises(ValidationError, match="invalid regular expression"):
         CleanupRule.model_validate({"regex": "["})
+
+
+def test_cleanup_rule_rejects_invalid_glob() -> None:
+    with pytest.raises(ValidationError):
+        CleanupRule.model_validate({"glob": "[z-a]"})
+
+
+def test_generated_capture_rejects_invalid_glob() -> None:
+    with pytest.raises(ValidationError):
+        GeneratedCaptureRule.model_validate({"glob": "[z-a]"})
+
+
+def test_cleanup_allowlist_rejects_invalid_globs() -> None:
+    with pytest.raises(ValidationError):
+        CleanupConfig.model_validate({"allowlist": ["[z-a]"]})
+    with pytest.raises(ValidationError):
+        CleanupConfig.model_validate(
+            {
+                "overrides": [
+                    {
+                        "select": {"main": True},
+                        "settings": {"allowlist": ["[z-a]"]},
+                    }
+                ]
+            }
+        )
 
 
 @pytest.mark.parametrize(

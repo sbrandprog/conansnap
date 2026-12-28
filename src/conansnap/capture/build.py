@@ -1,5 +1,6 @@
 from pathlib import Path
 
+from conansnap.capture.generated import write_generated_capture_rules
 from conansnap.conan.home import ConanHomeSession
 from conansnap.conan.metadata import (
     ConanInvocation,
@@ -30,6 +31,10 @@ def capture_project(
     except OSError as exc:
         raise ExportError(f"Failed to create staging directory {layout.staging}: {exc}") from exc
 
+    write_generated_capture_rules(
+        layout.staging,
+        list(loaded.config.generated_capture),
+    )
     invocation = ConanInvocation.from_config(loaded.config)
     metadata_paths = MetadataPaths.from_layout(layout)
     capture_metadata(invocation, home.runner, home.path, metadata_paths)

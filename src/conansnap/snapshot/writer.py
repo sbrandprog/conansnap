@@ -1,6 +1,7 @@
 import shutil
 from pathlib import Path
 
+from conansnap.capture.cleanup.engine import cleanup_tree
 from conansnap.capture.staging import ensure_no_symlinks
 from conansnap.errors import ExportError
 from conansnap.model.replay import ReplayPlan
@@ -35,11 +36,14 @@ def write_snapshot(plan: ReplayPlan, output: Path) -> Path:
     except OSError as exc:
         raise ExportError(f"Failed to create snapshot output {output}: {exc}") from exc
     for node_id, node in plan.nodes.items():
+        source_destination = output / "sources" / node_id
         _copy_tree(
             node.frozen_source,
-            output / "sources" / node_id,
+            source_destination,
             f"Frozen source for node {node_id}",
         )
+        if plan.cleanup is not None:
+            cleanup_tree(source_destination, plan.cleanup, node.node)
         if node.generated_source is not None:
             _copy_tree(
                 node.generated_source,

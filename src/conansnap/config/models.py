@@ -11,6 +11,8 @@ from pydantic import (
     model_validator,
 )
 
+from conansnap.matching import GlobMatcher
+
 NonEmptyString = Annotated[str, StringConstraints(min_length=1)]
 
 
@@ -90,6 +92,13 @@ class CleanupRule(StrictModel):
     glob: str | None = None
     regex: str | None = None
 
+    @field_validator("glob")
+    @classmethod
+    def validate_glob(cls, value: str | None) -> str | None:
+        if value is not None:
+            GlobMatcher(value)
+        return value
+
     @model_validator(mode="after")
     def validate_engine(self) -> "CleanupRule":
         if (self.glob is None) == (self.regex is None):
@@ -139,6 +148,14 @@ class CleanupOverrideSettings(StrictModel):
     rules: list[CleanupRule] | None = None
     allowlist: list[str] | None = None
 
+    @field_validator("allowlist")
+    @classmethod
+    def validate_allowlist(cls, value: list[str] | None) -> list[str] | None:
+        if value is not None:
+            for pattern in value:
+                GlobMatcher(pattern)
+        return value
+
 
 class CleanupOverride(StrictModel):
     select: CleanupSelector
@@ -152,11 +169,24 @@ class CleanupConfig(StrictModel):
     allowlist: list[str] = Field(default_factory=list)
     overrides: list[CleanupOverride] = Field(default_factory=list)
 
+    @field_validator("allowlist")
+    @classmethod
+    def validate_allowlist(cls, value: list[str]) -> list[str]:
+        for pattern in value:
+            GlobMatcher(pattern)
+        return value
+
 
 class GeneratedCaptureRule(StrictModel):
     glob: NonEmptyString
     target_name: NonEmptyString | None = None
     required: bool = True
+
+    @field_validator("glob")
+    @classmethod
+    def validate_glob(cls, value: str) -> str:
+        GlobMatcher(value)
+        return value
 
     @field_validator("target_name")
     @classmethod

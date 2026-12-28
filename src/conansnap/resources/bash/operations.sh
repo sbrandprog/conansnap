@@ -85,7 +85,8 @@ conansnap_prepare_node() {
     local template_path=$5
     local template_cwd_set=$6
     local template_cwd=$7
-    shift 7
+    local generated_mode=$8
+    shift 8
     if [[ -n ${CONANSNAP_PREPARED_NODES["$node_id"]+present} ]]; then
         return 0
     fi
@@ -101,71 +102,142 @@ conansnap_prepare_node() {
         return 1
     fi
 
-    if [[ -n $generators_root_id ]]; then
-        local generated_source=$CONANSNAP_ROOT/generated/$node_id
-        local generators_root=${CONANSNAP_SNAPSHOT_ROOTS["$generators_root_id"]}
-        local relative_path destination text_format
-        if [[ ! -d $generated_source ]]; then
-            conansnap_error "generated templates are missing for node $node_id: $generated_source"
+    if [[ $generated_mode == 0 ]]; then
+        if (($#)); then
+            conansnap_error "unexpected generated template mapping for node $node_id"
             return 1
         fi
-        if ! mkdir -p -- "$generators_root" || ! cp -pR -- "$generated_source/." "$generators_root/"; then
-            conansnap_error "failed to copy generated templates for node $node_id"
+        CONANSNAP_PREPARED_NODES["$node_id"]=1
+        return 0
+    fi
+    if [[ $generated_mode != 1 && $generated_mode != 2 ]]; then
+        conansnap_error "unsupported generated template mode for node $node_id: $generated_mode"
+        return 1
+    fi
+
+    local saved_resolution_path=$CONANSNAP_RESOLUTION_PATH
+    local saved_directory=$PWD
+    if [[ $template_cwd_set == 1 ]]; then
+        if ! conansnap_materialize_text "$template_cwd"; then
+            CONANSNAP_RESOLUTION_PATH=$saved_resolution_path
             return 1
         fi
-        local saved_resolution_path=$CONANSNAP_RESOLUTION_PATH
-        local saved_directory=$PWD
-        if [[ $template_cwd_set == 1 ]]; then
-            if ! conansnap_materialize_text "$template_cwd"; then
-                CONANSNAP_RESOLUTION_PATH=$saved_resolution_path
-                return 1
-            fi
-            if ! CDPATH= cd -P -- "$CONANSNAP_VALUE"; then
-                conansnap_error "cannot enter template working directory: $CONANSNAP_VALUE"
-                CONANSNAP_RESOLUTION_PATH=$saved_resolution_path
-                CDPATH= cd -P -- "$saved_directory"
-                return 1
-            fi
+        if ! CDPATH= cd -P -- "$CONANSNAP_VALUE"; then
+            conansnap_error "cannot enter template working directory: $CONANSNAP_VALUE"
+            CONANSNAP_RESOLUTION_PATH=$saved_resolution_path
+            CDPATH= cd -P -- "$saved_directory"
+            return 1
         fi
-        if [[ $template_path_set == 1 ]]; then
-            if ! conansnap_materialize_text "$template_path"; then
-                CONANSNAP_RESOLUTION_PATH=$saved_resolution_path
-                CDPATH= cd -P -- "$saved_directory"
-                return 1
-            fi
-            CONANSNAP_RESOLUTION_PATH=$CONANSNAP_VALUE
+    fi
+    if [[ $template_path_set == 1 ]]; then
+        if ! conansnap_materialize_text "$template_path"; then
+            CONANSNAP_RESOLUTION_PATH=$saved_resolution_path
+            CDPATH= cd -P -- "$saved_directory"
+            return 1
+        fi
+        CONANSNAP_RESOLUTION_PATH=$CONANSNAP_VALUE
+    else
+        CONANSNAP_RESOLUTION_PATH=$CONANSNAP_SYSTEM_PATH
+    fi
+    local materialize_status=0
+    if [[ $generated_mode == 1 ]]; then
+        if [[ -z $generators_root_id ]]; then
+            conansnap_error "generators root is missing for node $node_id"
+            materialize_status=1
         else
-            CONANSNAP_RESOLUTION_PATH=$CONANSNAP_SYSTEM_PATH
+            local generated_source=$CONANSNAP_ROOT/generated/$node_id
+            local generators_root=${CONANSNAP_SNAPSHOT_ROOTS["$generators_root_id"]}
+            local relative_path destination text_format
+            if [[ ! -d $generated_source ]]; then
+                conansnap_error "generated templates are missing for node $node_id: $generated_source"
+                materialize_status=1
+            elif ! mkdir -p -- "$generators_root" || ! cp -pR -- "$generated_source/." "$generators_root/"; then
+                conansnap_error "failed to copy generated templates for node $node_id"
+                materialize_status=1
+            else
+                while (($#)); do
+                    if (($# < 2)); then
+                        conansnap_error "invalid generated template mapping for node $node_id"
+                        materialize_status=1
+                        break
+                    fi
+                    text_format=$1
+                    relative_path=$2
+                    shift 2
+                    destination=$generators_root/$relative_path
+                    if [[ ! -f $destination || -L $destination ]]; then
+                        conansnap_error "generated text template is not a regular file: $destination"
+                        materialize_status=1
+                        break
+                    fi
+                    if ! conansnap_materialize_file "$destination" "$text_format"; then
+                        materialize_status=1
+                        break
+                    fi
+                done
+            fi
         fi
-        local materialize_status=0
+    else
+        local target_root_id storage_path relative_path text_format
+        local target_root source_file destination destination_dir parent_dir
         while (($#)); do
-            if (($# < 2)); then
+            if (($# < 4)); then
                 conansnap_error "invalid generated template mapping for node $node_id"
                 materialize_status=1
                 break
             fi
-            text_format=$1
-            relative_path=$2
-            shift 2
-            destination=$generators_root/$relative_path
-            if [[ ! -f $destination || -L $destination ]]; then
-                conansnap_error "generated text template is not a regular file: $destination"
+            target_root_id=$1
+            storage_path=$2
+            relative_path=$3
+            text_format=$4
+            shift 4
+            if [[ -z ${CONANSNAP_SNAPSHOT_ROOTS["$target_root_id"]+present} ]]; then
+                conansnap_error "unknown generated template root for node $node_id: $target_root_id"
                 materialize_status=1
                 break
             fi
-            if ! conansnap_materialize_file "$destination" "$text_format"; then
+            target_root=${CONANSNAP_SNAPSHOT_ROOTS["$target_root_id"]}
+            source_file=$CONANSNAP_ROOT/generated/$node_id/$storage_path
+            destination=$target_root/$relative_path
+            if [[ ! -f $source_file || -L $source_file ]]; then
+                conansnap_error "generated template is not a regular file: $source_file"
                 materialize_status=1
                 break
+            fi
+            parent_dir=${destination%/*}
+            if [[ $parent_dir == "$destination" ]]; then
+                parent_dir=.
+            fi
+            if ! mkdir -p -- "$parent_dir"; then
+                conansnap_error "failed to create generated template directory: $parent_dir"
+                materialize_status=1
+                break
+            fi
+            if [[ -L $destination || -d $destination ]]; then
+                conansnap_error "generated template destination is not a regular file: $destination"
+                materialize_status=1
+                break
+            fi
+            if ! cp -p -- "$source_file" "$destination"; then
+                conansnap_error "failed to copy generated template: $source_file -> $destination"
+                materialize_status=1
+                break
+            fi
+            if [[ $text_format != binary ]]; then
+                if ! conansnap_materialize_file "$destination" "$text_format"; then
+                    materialize_status=1
+                    break
+                fi
             fi
         done
-        CONANSNAP_RESOLUTION_PATH=$saved_resolution_path
-        if ! CDPATH= cd -P -- "$saved_directory"; then
-            conansnap_error "cannot restore working directory: $saved_directory"
-            return 1
-        fi
-        if [[ $materialize_status -ne 0 ]]; then
-            return 1
-        fi
+    fi
+    CONANSNAP_RESOLUTION_PATH=$saved_resolution_path
+    if ! CDPATH= cd -P -- "$saved_directory"; then
+        conansnap_error "cannot restore working directory: $saved_directory"
+        return 1
+    fi
+    if [[ $materialize_status -ne 0 ]]; then
+        return 1
     fi
     CONANSNAP_PREPARED_NODES["$node_id"]=1
 }

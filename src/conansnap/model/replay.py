@@ -2,6 +2,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any, Literal
 
+from conansnap.config.models import CleanupConfig
 from conansnap.model.graph import NodeContext
 
 GeneratedTextFormat = Literal["plain", "shell", "cmake", "json"]
@@ -54,12 +55,21 @@ class ReplayGeneratedFile:
 
 
 @dataclass(frozen=True)
+class ReplayGeneratedEntry:
+    storage_path: PurePosixPath
+    destination: PurePosixPath
+    root_id: str
+    format: GeneratedTextFormat | None
+
+
+@dataclass(frozen=True)
 class ReplayNode:
     node: NodeContext
     frozen_source: Path
     generated_source: Path | None
     generated_text_files: tuple[ReplayGeneratedFile, ...]
     root_ids: dict[str, str]
+    generated_files: tuple[ReplayGeneratedEntry, ...] = ()
 
     @property
     def identifier(self) -> str:
@@ -98,3 +108,4 @@ class ReplayPlan:
     phases: tuple[ReplayPhase, ...]
     system_path: str
     artifacts: ArtifactPlan
+    cleanup: CleanupConfig | None = None

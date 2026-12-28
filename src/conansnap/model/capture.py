@@ -1,6 +1,6 @@
 import json
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from conansnap.model.file_ops import FileOperation
@@ -34,6 +34,16 @@ class PhaseEvent:
 
 
 @dataclass(frozen=True)
+class AdditionalGeneratedTemplate:
+    node_id: str
+    rule_index: int
+    destination: PurePosixPath
+    staging_path: Path
+    source_root: str = ""
+    source_role: str = "build"
+
+
+@dataclass(frozen=True)
 class RawCapture:
     staging_root: Path
     operations: tuple[CommandOperation | FileOperation, ...]
@@ -44,6 +54,7 @@ class RawCapture:
     build_order_path: Path
     lockfile_path: Path
     package_aliases: dict[str, tuple[Path, ...]] = field(default_factory=dict)
+    additional_generated: tuple[AdditionalGeneratedTemplate, ...] = ()
 
     @classmethod
     def load(cls, staging_root: Path) -> "RawCapture":
@@ -74,6 +85,23 @@ class RawCapture:
                     continue
                 record = json.loads(line)
                 aliases.setdefault(record["node_id"], []).append(Path(record["package_folder"]))
+        additional_generated: list[AdditionalGeneratedTemplate] = []
+        additional_path = staging_root / "additional_generated.jsonl"
+        if additional_path.is_file():
+            for line in additional_path.read_text(encoding="utf-8").splitlines():
+                if not line:
+                    continue
+                record = json.loads(line)
+                additional_generated.append(
+                    AdditionalGeneratedTemplate(
+                        node_id=record["node_id"],
+                        rule_index=int(record["rule_index"]),
+                        destination=PurePosixPath(record["destination"]),
+                        staging_path=staging_root / record["staging_file"],
+                        source_root=str(record.get("source_root", "")),
+                        source_role=str(record.get("source_role", "build")),
+                    )
+                )
         return cls(
             staging_root=staging_root,
             operations=operations,
@@ -84,4 +112,5 @@ class RawCapture:
             build_order_path=staging_root / "metadata" / "build-order.json",
             lockfile_path=staging_root / "metadata" / "conan.lock",
             package_aliases={key: tuple(value) for key, value in aliases.items()},
+            additional_generated=tuple(additional_generated),
         )

@@ -47,6 +47,26 @@ def _validate_preparation(plan: ReplayPlan, preparation: ReplayPreparation) -> N
             f"Preparation references unknown source root {preparation.source_root_id}"
         )
     node = plan.nodes[preparation.node_id]
+    if node.generated_files:
+        if node.generated_source is None:
+            raise ExportError(f"Generated templates are missing for node {preparation.node_id}")
+        for entry in node.generated_files:
+            if entry.root_id not in snapshot_ids:
+                raise ExportError(
+                    "Preparation references unknown generated root "
+                    f"{entry.root_id}"
+                )
+            _relative_path(entry.storage_path, "generated template storage path")
+            _relative_path(entry.destination, "generated template destination")
+        if (
+            preparation.generators_root_id is not None
+            and preparation.generators_root_id not in snapshot_ids
+        ):
+            raise ExportError(
+                "Preparation references unknown generators root "
+                f"{preparation.generators_root_id}"
+            )
+        return
     if preparation.generators_root_id is None:
         if node.generated_source is not None:
             raise ExportError(f"Generated destination is missing for node {preparation.node_id}")
@@ -73,16 +93,53 @@ def _render_preparation(plan: ReplayPlan, preparation: ReplayPreparation) -> str
         _flag(preparation.template_cwd is not None),
         shlex.quote(preparation.template_cwd or ""),
     ]
-    for generated_file in node.generated_text_files:
-        if generated_file.format not in {"plain", "shell", "cmake", "json"}:
-            raise ExportError(
-                f"Unsupported generated template format for {preparation.node_id}: "
-                f"{generated_file.format}"
+    if node.generated_files:
+        arguments.append("2")
+        for entry in sorted(
+            node.generated_files,
+            key=lambda item: (
+                item.storage_path.as_posix(),
+                item.root_id,
+                item.destination.as_posix(),
+            ),
+        ):
+            if entry.format is None:
+                text_format = "binary"
+            elif entry.format in {"plain", "shell", "cmake", "json"}:
+                text_format = entry.format
+            else:
+                raise ExportError(
+                    f"Unsupported generated template format for {preparation.node_id}: "
+                    f"{entry.format}"
+                )
+            arguments.append(shlex.quote(entry.root_id))
+            arguments.append(
+                shlex.quote(
+                    _relative_path(entry.storage_path, "generated template storage path")
+                )
             )
-        arguments.append(shlex.quote(generated_file.format))
-        arguments.append(
-            shlex.quote(_relative_path(generated_file.path, "generated template path"))
-        )
+            arguments.append(
+                shlex.quote(
+                    _relative_path(entry.destination, "generated template destination")
+                )
+            )
+            arguments.append(shlex.quote(text_format))
+    elif node.generated_source is not None:
+        arguments.append("1")
+        for generated_file in node.generated_text_files:
+            if generated_file.format not in {"plain", "shell", "cmake", "json"}:
+                raise ExportError(
+                    f"Unsupported generated template format for {preparation.node_id}: "
+                    f"{generated_file.format}"
+                )
+            arguments.append(shlex.quote(generated_file.format))
+            arguments.append(
+                shlex.quote(
+                    _relative_path(generated_file.path, "generated template path")
+                )
+            )
+    else:
+        arguments.append("0")
     return " ".join(arguments) + " || exit $?"
 
 

@@ -69,6 +69,15 @@ def _capture_generated(conanfile: Any) -> None:
             state.capture.capture_generated(NodeContext.from_conanfile(conanfile))
 
 
+def _capture_additional_generated(conanfile: Any) -> None:
+    state = get_tracing_state()
+    if state is not None and state.capture is not None:
+        with state.suspended():
+            state.capture.capture_additional_generated(
+                NodeContext.from_conanfile(conanfile)
+            )
+
+
 def _capture_dependency_aliases(conanfile: Any) -> None:
     state = get_tracing_state()
     if state is None or state.capture is None:
@@ -117,7 +126,11 @@ def pre_build(conanfile: Any) -> None:
 
 
 def post_build(conanfile: Any) -> None:
-    _reset()
+    try:
+        if callable(getattr(conanfile, "build", None)):
+            _capture_additional_generated(conanfile)
+    finally:
+        _reset()
 
 
 def post_build_fail(conanfile: Any) -> None:
@@ -130,4 +143,8 @@ def pre_package(conanfile: Any) -> None:
 
 
 def post_package(conanfile: Any) -> None:
-    _reset()
+    try:
+        if not callable(getattr(conanfile, "build", None)):
+            _capture_additional_generated(conanfile)
+    finally:
+        _reset()

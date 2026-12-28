@@ -33,6 +33,8 @@ class CaptureStaging:
         self.events_path.write_text("", encoding="utf-8")
         self.aliases_path = self.root / "package_aliases.jsonl"
         self.aliases_path.write_text("", encoding="utf-8")
+        self.additional_generated_path = self.root / "additional_generated.jsonl"
+        self.additional_generated_path.write_text("", encoding="utf-8")
         self.recorder = TraceRecorder(self.root / "trace.jsonl")
         self._event_sequence = 0
         self._captured_sources: dict[str, Path] = {}
@@ -128,6 +130,16 @@ class CaptureStaging:
                 parent = parent.parent
         self._captured_sources[node.stable_id] = destination
         return destination
+
+    def capture_additional_generated(self, node: NodeContext) -> None:
+        self._register_identity(node)
+        from conansnap.capture.generated import (
+            capture_additional_generated,
+            load_generated_capture_rules,
+        )
+
+        rules = load_generated_capture_rules(self.root)
+        capture_additional_generated(self.root, node, rules)
 
     def capture_generated(self, node: NodeContext) -> Path | None:
         self._register_identity(node)
