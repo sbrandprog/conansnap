@@ -1,6 +1,7 @@
 from dataclasses import asdict, dataclass
 from typing import Any
 
+from conansnap.model.file_ops import FileOperation
 from conansnap.model.graph import NodeContext
 
 
@@ -42,3 +43,8 @@ class CommandOperation:
             quiet=record["quiet"],
             return_code=record["return_code"],
         )
+
+
+TraceOperation = CommandOperation | FileOperation
+
+__all__ = ["CommandOperation", "FileOperation", "TraceOperation"]

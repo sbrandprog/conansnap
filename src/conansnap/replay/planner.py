@@ -10,12 +10,14 @@ from conansnap.config.loader import LoadedConfig
 from conansnap.errors import ExportError
 from conansnap.layout import ExportLayout
 from conansnap.model.capture import RawCapture
+from conansnap.model.file_ops import FileOperation
 from conansnap.model.graph import NodeContext
 from conansnap.model.replay import (
     ArtifactPlan,
     ExternalRootMapping,
     GeneratedTextFormat,
     ReplayCommand,
+    ReplayFileOperation,
     ReplayGeneratedFile,
     ReplayNode,
     ReplayPhase,
@@ -36,6 +38,7 @@ from conansnap.relocation.text import (
 )
 from conansnap.replay.artifacts import command_kind, validate_cpack_results
 from conansnap.replay.environment import replay_environment
+from conansnap.replay.file_operations import relocate_file_operation
 from conansnap.replay.install import (
     INSTALL_ROOT_ID,
     append_install_prefix,
@@ -270,6 +273,8 @@ def _install_build_roots(
 ) -> set[str]:
     roots: set[str] = set()
     for operation in capture.operations:
+        if isinstance(operation, FileOperation):
+            continue
         if not operation.node.consumer or kinds[operation.operation_id] != "install":
             continue
         build_root = cmake_build_root(operation, "install")
@@ -356,18 +361,26 @@ def build_replay_plan(
         raise ExportError(f"Failed to create replay staging {derived_root}: {exc}") from exc
     generated = _relocate_generated(capture, registry, derived_root)
 
-    kinds = {operation.operation_id: command_kind(operation) for operation in capture.operations}
-    install_roots = _install_build_roots(capture, registry, kinds)
-    operations = {
-        operation.operation_id: _relocate_command(
-            operation,
-            kinds[operation.operation_id],
-            registry,
-            platform,
-            install_roots,
-        )
+    kinds = {
+        operation.operation_id: command_kind(operation)
         for operation in capture.operations
+        if isinstance(operation, CommandOperation)
     }
+    install_roots = _install_build_roots(capture, registry, kinds)
+    replay_operations: dict[str, ReplayCommand | ReplayFileOperation] = {}
+    for operation in capture.operations:
+        if isinstance(operation, CommandOperation):
+            replay_operations[operation.operation_id] = _relocate_command(
+                operation,
+                kinds[operation.operation_id],
+                registry,
+                platform,
+                install_roots,
+            )
+        else:
+            replay_operations[operation.operation_id] = relocate_file_operation(
+                operation, registry
+            )
 
     replay_nodes: dict[str, ReplayNode] = {}
     replay_preparations: list[ReplayPreparation] = []
@@ -403,7 +416,7 @@ def build_replay_plan(
                 ReplayPreparation(node_id, source_root_id, generators_root_id)
             )
         phase_operations = tuple(
-            operations[operation.operation_id]
+            replay_operations[operation.operation_id]
             for operation in capture.operations
             if operation.node.stable_id == node_id and operation.phase == event.phase
         )

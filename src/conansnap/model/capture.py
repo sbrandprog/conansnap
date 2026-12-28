@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from conansnap.model.file_ops import FileOperation
 from conansnap.model.graph import NodeContext
 from conansnap.model.trace import CommandOperation
 
@@ -35,7 +36,7 @@ class PhaseEvent:
 @dataclass(frozen=True)
 class RawCapture:
     staging_root: Path
-    operations: tuple[CommandOperation, ...]
+    operations: tuple[CommandOperation | FileOperation, ...]
     phase_events: tuple[PhaseEvent, ...]
     sources: dict[str, Path]
     generated: dict[str, Path]
@@ -45,11 +46,16 @@ class RawCapture:
 
     @classmethod
     def load(cls, staging_root: Path) -> "RawCapture":
-        operations = tuple(
-            CommandOperation.from_record(json.loads(line))
-            for line in (staging_root / "trace.jsonl").read_text(encoding="utf-8").splitlines()
-            if line
-        )
+        operations_list: list[CommandOperation | FileOperation] = []
+        for line in (staging_root / "trace.jsonl").read_text(encoding="utf-8").splitlines():
+            if not line:
+                continue
+            record = json.loads(line)
+            if record.get("kind") == "file":
+                operations_list.append(FileOperation.from_record(record))
+            else:
+                operations_list.append(CommandOperation.from_record(record))
+        operations = tuple(operations_list)
         phase_events = tuple(
             PhaseEvent.from_record(json.loads(line))
             for line in (staging_root / "events.jsonl").read_text(encoding="utf-8").splitlines()

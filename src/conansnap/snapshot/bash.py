@@ -1,11 +1,24 @@
 import shlex
 from importlib.resources import files
 from pathlib import PurePosixPath
+from typing import Any
 
 from conansnap.errors import ExportError
-from conansnap.model.replay import ReplayCommand, ReplayPlan, ReplayPreparation
+from conansnap.model.file_ops import FILE_API_SPECS, ParamSpec, validate_file_parameters
+from conansnap.model.replay import (
+    ReplayCommand,
+    ReplayFileOperation,
+    ReplayPlan,
+    ReplayPreparation,
+)
 
-_RESOURCES = ("common.sh", "operations.sh", "environment.sh", "artifacts.sh")
+_RESOURCES = (
+    "common.sh",
+    "operations.sh",
+    "environment.sh",
+    "artifacts.sh",
+    "file_operations.sh",
+)
 
 
 def _resource(name: str) -> str:
@@ -90,6 +103,51 @@ def _render_command(command: ReplayCommand) -> str:
     return " ".join(arguments) + " || exit $?"
 
 
+def _render_file_parameter(spec: ParamSpec, value: Any, arguments: list[str]) -> None:
+    kind = spec.kind
+    if kind == "str_list":
+        items = value
+        arguments.append(str(len(items)))
+        for item in items:
+            arguments.append(shlex.quote(item))
+        return
+    if kind in {"opt_path", "opt_str", "opt_int", "user"}:
+        if value is None:
+            arguments.append("0")
+        else:
+            arguments.append("1")
+            arguments.append(shlex.quote(str(value)))
+        return
+    if kind == "bool":
+        arguments.append("1" if value else "0")
+        return
+    if kind == "int":
+        arguments.append(str(value))
+        return
+    arguments.append(shlex.quote(str(value)))
+
+
+def _render_file_operation(operation: ReplayFileOperation) -> str:
+    specs = FILE_API_SPECS.get(operation.api)
+    if specs is None:
+        raise ExportError(f"Unsupported replay file operation API: {operation.api}")
+    try:
+        parameters = validate_file_parameters(operation.api, operation.parameters)
+    except ValueError as exc:
+        raise ExportError(
+            f"Invalid replay file operation {operation.original_operation_id}: {exc}"
+        ) from exc
+    arguments = [
+        "conansnap_run_file_operation",
+        shlex.quote(operation.original_operation_id),
+        shlex.quote(operation.api),
+        shlex.quote(operation.cwd),
+    ]
+    for spec in specs:
+        _render_file_parameter(spec, parameters[spec.name], arguments)
+    return " ".join(arguments) + " || exit $?"
+
+
 def _render_artifacts(plan: ReplayPlan) -> str:
     snapshot_ids = {mapping.identifier for mapping in plan.snapshot_roots}
     if "out-artifact" not in snapshot_ids:
@@ -134,7 +192,11 @@ def render_build_script(plan: ReplayPlan) -> str:
         if preparation is not None and phase.node_id not in prepared:
             lines.append(_render_preparation(plan, preparation))
             prepared.add(phase.node_id)
-        lines.extend(_render_command(command) for command in phase.operations)
+        for operation in phase.operations:
+            if isinstance(operation, ReplayCommand):
+                lines.append(_render_command(operation))
+            else:
+                lines.append(_render_file_operation(operation))
     lines.append(_render_artifacts(plan))
     lines.append("exit 0")
     return "\n\n".join(lines) + "\n"

@@ -3,6 +3,7 @@ from pathlib import Path
 
 from conansnap.errors import ExportError
 from conansnap.model.capture import RawCapture
+from conansnap.model.file_ops import FileOperation
 from conansnap.model.trace import CommandOperation
 
 _SHELL_SEPARATORS = {"&&", "||", ";", "|", "&", "then", "do", "else", "elif"}
@@ -75,6 +76,8 @@ def command_kind(operation: CommandOperation) -> str:
 
 def validate_cpack_results(capture: RawCapture) -> None:
     for operation in capture.operations:
+        if isinstance(operation, FileOperation):
+            continue
         if (
             operation.node.consumer
             and command_kind(operation) == "cpack"

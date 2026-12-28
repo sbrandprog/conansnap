@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import Literal
+from typing import Any, Literal
 
 from conansnap.model.graph import NodeContext
 
@@ -36,6 +36,17 @@ class ReplayCommand:
 
 
 @dataclass(frozen=True)
+class ReplayFileOperation:
+    original_operation_id: str
+    api: str
+    cwd: str
+    parameters: dict[str, Any]
+
+
+ReplayOperation = ReplayCommand | ReplayFileOperation
+
+
+@dataclass(frozen=True)
 class ReplayGeneratedFile:
     path: PurePosixPath
     format: GeneratedTextFormat
@@ -58,7 +69,7 @@ class ReplayNode:
 class ReplayPhase:
     node_id: str
     phase: str
-    operations: tuple[ReplayCommand, ...]
+    operations: tuple[ReplayOperation, ...]
 
 
 @dataclass(frozen=True)
