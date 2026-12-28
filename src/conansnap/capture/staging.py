@@ -8,6 +8,18 @@ from conansnap.model.graph import NodeContext
 from conansnap.tracing.recorder import TraceRecorder
 
 
+def ensure_no_symlinks(root: Path, description: str) -> None:
+    if root.is_symlink():
+        raise ExportError(f"{description} must not contain symbolic links: {root}")
+    try:
+        paths = sorted(root.rglob("*"))
+    except OSError as exc:
+        raise ExportError(f"Failed to inspect {description} {root}: {exc}") from exc
+    for path in paths:
+        if path.is_symlink():
+            raise ExportError(f"{description} must not contain symbolic links: {path}")
+
+
 class CaptureStaging:
     def __init__(self, root: Path) -> None:
         self.root = root
@@ -58,9 +70,10 @@ class CaptureStaging:
             raise ExportError(
                 f"Source folder is not a directory for node {node.reference}: {source}"
             )
+        ensure_no_symlinks(source, f"Source tree for node {node.reference}")
         destination = self.sources_root / node.stable_id
         try:
-            shutil.copytree(source, destination, symlinks=True)
+            shutil.copytree(source, destination)
         except OSError as exc:
             raise ExportError(f"Failed to stage source for node {node.reference}: {exc}") from exc
         self._captured_sources[node.stable_id] = destination
@@ -80,9 +93,10 @@ class CaptureStaging:
             raise ExportError(
                 f"Generators folder is not a directory for node {node.reference}: {generated}"
             )
+        ensure_no_symlinks(generated, f"Generated tree for node {node.reference}")
         destination = self.generated_root / node.stable_id
         try:
-            shutil.copytree(generated, destination, symlinks=True)
+            shutil.copytree(generated, destination)
         except OSError as exc:
             raise ExportError(
                 f"Failed to stage generated files for node {node.reference}: {exc}"

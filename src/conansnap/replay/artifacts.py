@@ -57,6 +57,8 @@ def _cmake_mode(tokens: list[str], start: int) -> str | None:
 
 
 def command_kind(operation: CommandOperation) -> str:
+    if not operation.shell:
+        return "cpack" if _executable(operation.command, "cpack") else "other"
     tokens = _tokens(operation.command)
     for start in _command_starts(tokens):
         if start < len(tokens) and _executable(tokens[start], "cpack"):

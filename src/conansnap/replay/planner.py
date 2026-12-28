@@ -1,8 +1,11 @@
 import locale
+import os
 import shutil
-from dataclasses import replace
+import stat
+from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 
+from conansnap.capture.staging import ensure_no_symlinks
 from conansnap.config.loader import LoadedConfig
 from conansnap.errors import ExportError
 from conansnap.layout import ExportLayout
@@ -11,18 +14,26 @@ from conansnap.model.graph import NodeContext
 from conansnap.model.replay import (
     ArtifactPlan,
     ExternalRootMapping,
+    GeneratedTextFormat,
     ReplayCommand,
+    ReplayGeneratedFile,
     ReplayNode,
     ReplayPhase,
     ReplayPlan,
+    ReplayPreparation,
     SnapshotRootMapping,
 )
 from conansnap.model.trace import CommandOperation
 from conansnap.platforms.base import PlatformAdapter
 from conansnap.preflight import user_conan_home
-from conansnap.relocation.placeholders import snapshot_placeholder
+from conansnap.relocation.placeholders import RootKind, snapshot_placeholder
 from conansnap.relocation.roots import RootRegistry
-from conansnap.relocation.text import relocate_plain_text, relocate_shell_text
+from conansnap.relocation.text import (
+    relocate_cmake_text,
+    relocate_json_text,
+    relocate_plain_text,
+    relocate_shell_text,
+)
 from conansnap.replay.artifacts import command_kind, validate_cpack_results
 from conansnap.replay.environment import replay_environment
 from conansnap.replay.install import (
@@ -31,6 +42,12 @@ from conansnap.replay.install import (
     cmake_build_root,
     relocate_install_prefix,
 )
+
+
+@dataclass(frozen=True)
+class _RelocatedGenerated:
+    root: Path
+    text_files: tuple[ReplayGeneratedFile, ...]
 
 
 def _merge_nodes(capture: RawCapture) -> dict[str, NodeContext]:
@@ -123,35 +140,126 @@ def _register_roots(
     return registry, tuple(snapshot_mappings), tuple(external_mappings), node_root_ids
 
 
+_BINARY_COMPONENT_DELIMITERS = b"/ \t\r\n'\"`;|&<>()[]{},:\0"
+
+
+def _binary_contains_path(data: bytes, path: bytes) -> bool:
+    start = 0
+    while True:
+        index = data.find(path, start)
+        if index < 0:
+            return False
+        end = index + len(path)
+        if end == len(data) or data[end] in _BINARY_COMPONENT_DELIMITERS:
+            return True
+        start = index + 1
+
+
+def _binary_contains_registered_root(data: bytes, encoding: str, registry: RootRegistry) -> bool:
+    for root in registry.roots:
+        if root.kind is RootKind.EXTERNAL:
+            continue
+        try:
+            encoded_root = root.text_root.encode(encoding)
+        except UnicodeEncodeError as exc:
+            raise ExportError(
+                f"Cannot represent registered path {root.text_root} using {encoding}"
+            ) from exc
+        if encoded_root and _binary_contains_path(data, encoded_root):
+            return True
+    return False
+
+
+def _generated_format(path: Path, text: str) -> GeneratedTextFormat:
+    suffix = path.suffix
+    if suffix == ".cmake":
+        return "cmake"
+    if suffix == ".json":
+        return "json"
+    if suffix in {".sh", ".bash", ".env", ".rsp"}:
+        return "shell"
+    if text.startswith("#!"):
+        first_line = text.split("\n", 1)[0]
+        for token in first_line[2:].split():
+            if token.rsplit("/", 1)[-1] in {"sh", "bash", "dash", "ksh", "zsh"}:
+                return "shell"
+    return "plain"
+
+
+def _relocate_generated_text(
+    text: str,
+    text_format: GeneratedTextFormat,
+    registry: RootRegistry,
+) -> str:
+    if text_format == "shell":
+        return relocate_shell_text(text, registry)
+    if text_format == "cmake":
+        return relocate_cmake_text(text, registry)
+    if text_format == "json":
+        return relocate_json_text(text, registry)
+    return relocate_plain_text(text, registry)
+
+
+def _write_generated_text(path: Path, data: bytes) -> None:
+    try:
+        mode = stat.S_IMODE(path.stat().st_mode)
+        path.chmod(mode | stat.S_IWUSR)
+        try:
+            path.write_bytes(data)
+        finally:
+            path.chmod(mode)
+    except OSError as exc:
+        raise ExportError(f"Failed to write generated template {path}: {exc}") from exc
+
+
 def _relocate_generated(
     capture: RawCapture,
     registry: RootRegistry,
     derived_root: Path,
-) -> dict[str, Path]:
-    relocated: dict[str, Path] = {}
+) -> dict[str, _RelocatedGenerated]:
+    relocated: dict[str, _RelocatedGenerated] = {}
     encoding = locale.getpreferredencoding(False)
     for node_id, source_root in capture.generated.items():
+        ensure_no_symlinks(source_root, f"Generated tree for node {node_id}")
         destination = derived_root / "generated" / node_id
         destination.parent.mkdir(parents=True, exist_ok=True)
         try:
             shutil.copytree(source_root, destination)
         except OSError as exc:
             raise ExportError(f"Failed to copy generated templates for {node_id}: {exc}") from exc
+        text_files: list[ReplayGeneratedFile] = []
         for path in sorted(destination.rglob("*")):
             if not path.is_file():
                 continue
-            data = path.read_bytes()
+            try:
+                data = path.read_bytes()
+            except OSError as exc:
+                raise ExportError(f"Failed to read generated template {path}: {exc}") from exc
             try:
                 text = data.decode(encoding)
             except UnicodeDecodeError:
+                if _binary_contains_registered_root(data, encoding, registry):
+                    raise ExportError(
+                        f"Binary generated template contains a registered path: {path}"
+                    ) from None
                 continue
-            if path.suffix == ".sh":
-                transformed = relocate_shell_text(text, registry)
-            else:
-                transformed = relocate_plain_text(text, registry)
+            if "\0" in text:
+                if _binary_contains_registered_root(data, encoding, registry):
+                    raise ExportError(
+                        f"Binary generated template contains a registered path: {path}"
+                    )
+                continue
+            text_format = _generated_format(path, text)
+            transformed = _relocate_generated_text(text, text_format, registry)
             if transformed != text:
-                path.write_bytes(transformed.encode(encoding))
-        relocated[node_id] = destination
+                try:
+                    encoded = transformed.encode(encoding)
+                except UnicodeEncodeError as exc:
+                    raise ExportError(f"Failed to encode generated template {path}: {exc}") from exc
+                _write_generated_text(path, encoded)
+            relative_path = PurePosixPath(path.relative_to(destination).as_posix())
+            text_files.append(ReplayGeneratedFile(relative_path, text_format))
+        relocated[node_id] = _RelocatedGenerated(destination, tuple(text_files))
     return relocated
 
 
@@ -182,13 +290,16 @@ def _relocate_command(
     platform: PlatformAdapter,
     install_roots: set[str],
 ) -> ReplayCommand:
-    command = relocate_shell_text(operation.command, registry)
-    if operation.node.consumer and kind == "configure":
+    if operation.shell:
+        command = relocate_shell_text(operation.command, registry)
+    else:
+        command = registry.relocate_path(Path(operation.command))
+    if operation.shell and operation.node.consumer and kind == "configure":
         build_root = cmake_build_root(operation, kind)
         located = registry.relocate_with_root(build_root)
         if located is not None and located.root.identifier in install_roots:
             command = append_install_prefix(command)
-    if operation.node.consumer and kind == "install":
+    if operation.shell and operation.node.consumer and kind == "install":
         command = relocate_install_prefix(command)
     return ReplayCommand(
         original_operation_id=operation.operation_id,
@@ -259,6 +370,7 @@ def build_replay_plan(
     }
 
     replay_nodes: dict[str, ReplayNode] = {}
+    replay_preparations: list[ReplayPreparation] = []
     replay_phases: list[ReplayPhase] = []
     seen_phases: set[tuple[str, str]] = set()
     for event in capture.phase_events:
@@ -272,11 +384,23 @@ def build_replay_plan(
         if node_id not in capture.sources:
             raise ExportError(f"Frozen source is missing for replay node {node_id}")
         if node_id not in replay_nodes:
+            root_ids = node_root_ids[node_id]
+            source_root_id = root_ids.get("source")
+            if source_root_id is None:
+                raise ExportError(f"Source root is missing for replay node {node_id}")
+            generated_template = generated.get(node_id)
+            generators_root_id = root_ids.get("generators") if generated_template else None
+            if generated_template is not None and generators_root_id is None:
+                raise ExportError(f"Generators root is missing for replay node {node_id}")
             replay_nodes[node_id] = ReplayNode(
                 node=nodes[node_id],
                 frozen_source=capture.sources[node_id],
-                generated_source=generated.get(node_id),
-                root_ids=node_root_ids[node_id],
+                generated_source=generated_template.root if generated_template else None,
+                generated_text_files=generated_template.text_files if generated_template else (),
+                root_ids=root_ids,
+            )
+            replay_preparations.append(
+                ReplayPreparation(node_id, source_root_id, generators_root_id)
             )
         phase_operations = tuple(
             operations[operation.operation_id]
@@ -290,6 +414,8 @@ def build_replay_plan(
         snapshot_roots=snapshot_mappings,
         external_roots=external_mappings,
         nodes=replay_nodes,
+        preparations=tuple(replay_preparations),
         phases=tuple(replay_phases),
+        system_path=os.pathsep.join(path.as_posix() for path in platform.system_path()),
         artifacts=_artifact_plan(loaded, node_root_ids),
     )

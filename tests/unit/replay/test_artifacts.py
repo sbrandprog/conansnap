@@ -9,7 +9,7 @@ from conansnap.model.trace import CommandOperation
 from conansnap.replay.artifacts import command_kind, validate_cpack_results
 
 
-def operation(command: str, return_code: int = 0) -> CommandOperation:
+def operation(command: str, return_code: int = 0, ignore_errors: bool = False) -> CommandOperation:
     return CommandOperation(
         operation_id="op-1",
         sequence=1,
@@ -20,7 +20,7 @@ def operation(command: str, return_code: int = 0) -> CommandOperation:
         environment={},
         shell=True,
         scope="build",
-        ignore_errors=False,
+        ignore_errors=ignore_errors,
         quiet=False,
         return_code=return_code,
     )
@@ -44,8 +44,13 @@ def test_command_kind(command: str, kind: str) -> None:
     assert command_kind(operation(command)) == kind
 
 
-def test_nonzero_main_cpack_result_is_export_error(tmp_path: Path) -> None:
-    cpack = operation("cmake --build build --target package", return_code=7)
+@pytest.mark.parametrize("ignore_errors", [False, True])
+def test_nonzero_main_cpack_result_is_export_error(
+    tmp_path: Path, ignore_errors: bool
+) -> None:
+    cpack = operation(
+        "cmake --build build --target package", return_code=7, ignore_errors=ignore_errors
+    )
     capture = RawCapture(
         staging_root=tmp_path,
         operations=(cpack,),

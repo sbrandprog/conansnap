@@ -1,11 +1,12 @@
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from conansnap.config.loader import load_config
 from conansnap.layout import ExportLayout
 from conansnap.model.capture import PhaseEvent, RawCapture
 from conansnap.model.graph import NodeContext
+from conansnap.model.replay import ReplayGeneratedFile
 from conansnap.model.trace import CommandOperation
 from conansnap.platforms.unix import UnixPlatform
 from conansnap.replay.planner import build_replay_plan
@@ -75,6 +76,8 @@ def test_replay_plan_preserves_shared_roots_and_raw_capture(
     toolchain = generated_source / "conan_toolchain.cmake"
     original_toolchain = f'set(TOOLCHAIN "{project}/conan_toolchain.cmake")\n'
     toolchain.write_text(original_toolchain, encoding="utf-8")
+    binary_resource = generated_source / "resource.bin"
+    binary_resource.write_bytes(b"\x00/usr/lib\x00" + str(project).encode() + b"-other\x00")
     capture = RawCapture(
         staging_root=layout.staging,
         operations=operations,
@@ -110,6 +113,15 @@ def test_replay_plan_preserves_shared_roots_and_raw_capture(
     assert cpack.cpack is True
     assert plan.artifacts.build_roots == ("@@SNAPSHOT_ROOT:main-shared-0@@",)
     assert plan.artifacts.globs == ("*.tar.gz", "*.zip")
+    assert replay_node.generated_text_files == (
+        ReplayGeneratedFile(PurePosixPath("conan_toolchain.cmake"), "cmake"),
+    )
+    assert (replay_node.generated_source / "resource.bin").read_bytes() == (
+        b"\x00/usr/lib\x00" + str(project).encode() + b"-other\x00"
+    )
+    assert len(plan.preparations) == 1
+    assert plan.preparations[0].source_root_id == shared_id
+    assert plan.preparations[0].generators_root_id == shared_id
 
     relocated_toolchain = replay_node.generated_source / "conan_toolchain.cmake"
     assert relocated_toolchain.read_text(encoding="utf-8") == (

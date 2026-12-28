@@ -60,6 +60,26 @@ def test_phase_events_are_flushed(tmp_path: Path) -> None:
     assert events[0]["node"]["reference"] == "pkg/1.0"
 
 
+@pytest.mark.parametrize("generated_link", [False, True])
+def test_symlinks_are_rejected_before_staging(tmp_path: Path, generated_link: bool) -> None:
+    source = tmp_path / "source"
+    generated = tmp_path / "generated"
+    source.mkdir()
+    generated.mkdir()
+    (source / "source.txt").write_text("source", encoding="utf-8")
+    (generated / "toolchain.cmake").write_text("generated", encoding="utf-8")
+    linked_root = generated if generated_link else source
+    target = "toolchain.cmake" if generated_link else "source.txt"
+    (linked_root / "link").symlink_to(linked_root / target)
+    staging = CaptureStaging(tmp_path / "staging")
+
+    with pytest.raises(ExportError, match="must not contain symbolic links"):
+        if generated_link:
+            staging.capture_generated(node(source, generated))
+        else:
+            staging.capture_source(node(source, generated))
+
+
 def test_main_identity_collision_is_rejected(tmp_path: Path) -> None:
     source = tmp_path / "source"
     generated = tmp_path / "generated"

@@ -1,7 +1,10 @@
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
+from typing import Literal
 
 from conansnap.model.graph import NodeContext
+
+GeneratedTextFormat = Literal["plain", "shell", "cmake", "json"]
 
 
 @dataclass(frozen=True)
@@ -33,10 +36,17 @@ class ReplayCommand:
 
 
 @dataclass(frozen=True)
+class ReplayGeneratedFile:
+    path: PurePosixPath
+    format: GeneratedTextFormat
+
+
+@dataclass(frozen=True)
 class ReplayNode:
     node: NodeContext
     frozen_source: Path
     generated_source: Path | None
+    generated_text_files: tuple[ReplayGeneratedFile, ...]
     root_ids: dict[str, str]
 
     @property
@@ -52,6 +62,13 @@ class ReplayPhase:
 
 
 @dataclass(frozen=True)
+class ReplayPreparation:
+    node_id: str
+    source_root_id: str
+    generators_root_id: str | None
+
+
+@dataclass(frozen=True)
 class ArtifactPlan:
     globs: tuple[str, ...]
     build_roots: tuple[str, ...]
@@ -63,5 +80,7 @@ class ReplayPlan:
     snapshot_roots: tuple[SnapshotRootMapping, ...]
     external_roots: tuple[ExternalRootMapping, ...]
     nodes: dict[str, ReplayNode]
+    preparations: tuple[ReplayPreparation, ...]
     phases: tuple[ReplayPhase, ...]
+    system_path: str
     artifacts: ArtifactPlan
