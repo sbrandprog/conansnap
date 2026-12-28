@@ -38,7 +38,10 @@ def test_layout_uses_explicit_home_and_debug_root(
     assert layout.conan_home == tmp_path / "home"
     assert layout.conan_home_is_explicit is True
     assert layout.debug_root == tmp_path / "snapshot.conansnap-debug" / layout.export_id
+    assert layout.verify_root.parent == layout.debug_root
+    assert " " in str(layout.verify_root)
     assert not layout.debug_root.exists()
+    assert not layout.verify_root.exists()
 
 
 def test_different_exports_have_different_paths(

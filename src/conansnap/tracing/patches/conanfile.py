@@ -8,6 +8,7 @@ from typing import Any, cast
 
 from conansnap.errors import ExportError
 from conansnap.model.trace import CommandOperation
+from conansnap.tracing.patches.common import log_interception_error
 from conansnap.tracing.state import TraceState
 
 
@@ -170,20 +171,28 @@ def wrap_conanfile_run(original: Callable[..., Any]) -> Callable[..., Any]:
         if state is None or not state.begin_operation():
             return original(self, *args, **kwargs)
         try:
-            bound = signature.bind(self, *args, **kwargs)
-            bound.apply_defaults()
-            with state.suspended():
-                environment = _environment(
-                    self,
-                    bound.arguments.get("env"),
-                    bound.arguments.get("scope", "build"),
-                    bound.arguments.get("cwd"),
-                )
-                explicit_names = _explicit_environment(
-                    self,
-                    bound.arguments.get("env"),
-                    bound.arguments.get("scope", "build"),
-                )
+            try:
+                bound = signature.bind(self, *args, **kwargs)
+                bound.apply_defaults()
+            except BaseException as exc:
+                log_interception_error(state, "conanfile.run", exc)
+                raise
+            try:
+                with state.suspended():
+                    environment = _environment(
+                        self,
+                        bound.arguments.get("env"),
+                        bound.arguments.get("scope", "build"),
+                        bound.arguments.get("cwd"),
+                    )
+                    explicit_names = _explicit_environment(
+                        self,
+                        bound.arguments.get("env"),
+                        bound.arguments.get("scope", "build"),
+                    )
+            except BaseException as exc:
+                log_interception_error(state, "conanfile.run", exc)
+                raise
             from conan.internal.util import runners
 
             original_conan_run = runners.conan_run
@@ -199,19 +208,27 @@ def wrap_conanfile_run(original: Callable[..., Any]) -> Callable[..., Any]:
                 result = original(self, *args, **kwargs)
             except BaseException:
                 if return_codes:
-                    _record(
-                        state,
-                        bound,
-                        environment,
-                        explicit_names,
-                        return_codes[-1],
-                    )
+                    try:
+                        _record(
+                            state,
+                            bound,
+                            environment,
+                            explicit_names,
+                            return_codes[-1],
+                        )
+                    except BaseException as record_exc:
+                        log_interception_error(state, "conanfile.run", record_exc)
+                        raise
                 raise
             finally:
                 runners.conan_run = original_conan_run
 
             return_code = result if isinstance(result, int) else return_codes[-1]
-            _record(state, bound, environment, explicit_names, return_code)
+            try:
+                _record(state, bound, environment, explicit_names, return_code)
+            except BaseException as exc:
+                log_interception_error(state, "conanfile.run", exc)
+                raise
             return result
         finally:
             state.end_operation()

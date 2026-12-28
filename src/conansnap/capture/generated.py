@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from conansnap.diagnostics.actions import log_event
 from conansnap.errors import ExportError
 from conansnap.matching import GlobMatcher
 from conansnap.model.graph import NodeContext
@@ -131,6 +132,11 @@ def capture_additional_generated(
         return
     roots = _build_roots(node)
     if not roots:
+        log_event(
+            "GENERATED",
+            f"No registered build roots available for {node.reference}",
+            node=node.stable_id,
+        )
         return
     staging_dir = staging_root / "additional_generated"
     try:
@@ -141,13 +147,21 @@ def capture_additional_generated(
         ) from exc
 
     for rule in rules:
+        rule_matches = 0
         for role, root in roots:
+            log_event(
+                "GENERATED",
+                f"Searching rule {rule.index} glob={rule.glob!r} "
+                f"target_name={rule.target_name!r} required={rule.required} "
+                f"for {node.reference} in {role} root {root}",
+                node=node.stable_id,
+            )
             nested = tuple(
                 other
                 for _, other in roots
                 if other != root and root in other.parents
             )
-            _walk_root(
+            rule_matches += _walk_root(
                 staging_root,
                 staging_dir,
                 node,
@@ -157,6 +171,13 @@ def capture_additional_generated(
                 root,
                 PurePosixPath(),
                 nested,
+            )
+        if rule_matches == 0:
+            log_event(
+                "GENERATED",
+                f"No matches for generated capture rule {rule.index} "
+                f"glob={rule.glob!r} for {node.reference}",
+                node=node.stable_id,
             )
 
 
@@ -170,7 +191,8 @@ def _walk_root(
     current: Path,
     relative: PurePosixPath,
     nested_roots: tuple[Path, ...],
-) -> None:
+) -> int:
+    matches = 0
     try:
         entries = sorted(os.scandir(current), key=lambda entry: entry.name)
     except OSError as exc:
@@ -186,10 +208,20 @@ def _walk_root(
         entry_path = Path(entry.path)
         if matched:
             if entry.is_symlink():
+                log_event(
+                    "GENERATED",
+                    f"Additional generated capture matched symbolic link {entry_path}",
+                    node=node.stable_id,
+                )
                 raise ExportError(
                     f"Additional generated capture matched a symbolic link: {entry_path}"
                 )
             if not entry.is_file(follow_symlinks=False):
+                log_event(
+                    "GENERATED",
+                    f"Additional generated capture matched non-regular file {entry_path}",
+                    node=node.stable_id,
+                )
                 raise ExportError(
                     f"Additional generated capture matched a non-regular file: {entry_path}"
                 )
@@ -225,13 +257,21 @@ def _walk_root(
                     "source_role": source_role,
                 },
             )
+            log_event(
+                "GENERATED",
+                f"Captured {child_relative.as_posix()} from {source_role} root "
+                f"{source_root} for rule {rule.index} ({rule.glob!r}) -> "
+                f"{destination.as_posix()} (staging {staging_file.name})",
+                node=node.stable_id,
+            )
+            matches += 1
             continue
         if entry.is_symlink():
             continue
         if entry_path in nested_roots:
             continue
         if entry.is_dir(follow_symlinks=False):
-            _walk_root(
+            matches += _walk_root(
                 staging_root,
                 staging_dir,
                 node,
@@ -242,3 +282,4 @@ def _walk_root(
                 child_relative,
                 nested_roots,
             )
+    return matches

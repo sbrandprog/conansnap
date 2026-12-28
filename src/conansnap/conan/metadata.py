@@ -5,6 +5,7 @@ from typing import Any, cast
 
 from conansnap.conan.commands import ConanCommandRunner
 from conansnap.config.models import ConansnapConfig
+from conansnap.diagnostics.actions import log_event
 from conansnap.errors import ExportError
 from conansnap.layout import ExportLayout
 from conansnap.model.capture import RawCapture
@@ -75,6 +76,10 @@ def capture_metadata(
 ) -> None:
     paths.graph.parent.mkdir(parents=True, exist_ok=True)
     common = invocation.arguments()
+    log_event(
+        "METADATA",
+        f"Collecting Conan graph metadata into {paths.graph}",
+    )
     runner.run(
         [
             "graph",
@@ -85,6 +90,10 @@ def capture_metadata(
             str(paths.graph),
         ],
         home,
+    )
+    log_event(
+        "METADATA",
+        f"Collecting Conan build-order metadata into {paths.build_order}",
     )
     runner.run(
         [

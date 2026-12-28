@@ -125,6 +125,32 @@ def _validate_verify_paths(
             )
 
 
+def validate_debug_paths(
+    loaded: LoadedConfig,
+    layout: ExportLayout,
+    platform: PlatformAdapter,
+    user_home: Path | None = None,
+) -> None:
+    selected_user_home = user_conan_home() if user_home is None else user_home
+    candidates = set(_protected_paths(loaded, layout, selected_user_home))
+    candidates.update({layout.output, selected_user_home, layout.conan_home})
+    canonical = {path: platform.canonical_path(path) for path in candidates}
+    output = canonical[layout.output]
+    if output == Path(output.anchor):
+        raise PreflightError(f"Output path must not be a filesystem root: {layout.output}")
+    debug_paths = [layout.debug_base]
+    if layout.debug_root is not None:
+        debug_paths.append(layout.debug_root)
+    for debug_path in debug_paths:
+        canonical_debug = canonical[debug_path]
+        if paths_overlap(output, canonical_debug):
+            raise PreflightError(
+                f"Output path {output} overlaps debug path {debug_path} "
+                f"(canonical: {canonical_debug})"
+            )
+    _validate_debug_paths(loaded, layout, selected_user_home, canonical)
+
+
 def validate_preflight(
     loaded: LoadedConfig,
     layout: ExportLayout,

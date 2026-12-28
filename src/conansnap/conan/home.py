@@ -8,6 +8,7 @@ from pathlib import Path
 from conansnap.conan.commands import ConanCommandRunner
 from conansnap.config.loader import LoadedConfig
 from conansnap.config.models import ConanHomeConfig
+from conansnap.diagnostics.actions import log_event
 from conansnap.errors import ExportError
 from conansnap.layout import ExportLayout
 from conansnap.platforms.base import PlatformAdapter, PlatformLock
@@ -32,9 +33,10 @@ class ConanHomeSession:
         if self.marker.exists():
             if not self.marker.is_file():
                 raise ExportError(f"CONAN_HOME marker is not a file: {self.marker}")
+            log_event("CONAN_HOME", f"Reusing initialized CONAN_HOME {self.path}")
             self.initialized_now = False
             return
-
+        log_event("CONAN_HOME", f"Initializing CONAN_HOME {self.path}")
         for source in config.config_install:
             arguments = ["config", "install", source.source, "--type", source.type]
             if source.args is not None:
@@ -45,9 +47,11 @@ class ConanHomeSession:
         except OSError as exc:
             raise ExportError(f"Failed to create CONAN_HOME marker {self.marker}: {exc}") from exc
         self.initialized_now = True
+        log_event("CONAN_HOME", f"CONAN_HOME initialized at {self.path}")
 
     def install_tracing_hook(self) -> Path:
         hook_path = self.path / "extensions" / "hooks" / f"hook_conansnap_{self.export_id}.py"
+        log_event("CONAN_HOME", f"Installing tracing hook {hook_path}")
         self.register_temporary_path(hook_path)
         hook_path.parent.mkdir(parents=True, exist_ok=True)
         hook_source = resources.files("conansnap.resources").joinpath("hooks/hook_conansnap.py")
@@ -66,6 +70,11 @@ class ConanHomeSession:
         self.temporary_paths.append(temporary_path)
 
     def cleanup(self) -> None:
+        log_event(
+            "CONAN_HOME",
+            f"Cleaning temporary files in CONAN_HOME {self.path}",
+            track=False,
+        )
         try:
             for path in reversed(self.temporary_paths):
                 if path.is_symlink() or (path.exists() and not path.is_dir()):
@@ -75,8 +84,17 @@ class ConanHomeSession:
                         raise ExportError(f"Temporary CONAN_HOME directory is not empty: {path}")
                     path.rmdir()
         except OSError as exc:
+            log_event(
+                "CONAN_HOME",
+                f"Failed to clean CONAN_HOME {self.path}: {exc}",
+            )
             raise ExportError(f"Failed to clean CONAN_HOME {self.path}: {exc}") from exc
         self.temporary_paths.clear()
+        log_event(
+            "CONAN_HOME",
+            f"CONAN_HOME cleanup complete for {self.path}",
+            track=False,
+        )
 
 
 def _ensure_home_root(path: Path) -> None:
@@ -99,8 +117,11 @@ def conan_home_session(
 ) -> Iterator[ConanHomeSession]:
     home = layout.conan_home
     _ensure_home_root(home)
+    log_event("CONAN_HOME", f"Using isolated CONAN_HOME {home}")
     lock = platform.lock_for(home)
+    log_event("LOCK", f"Acquiring CONAN_HOME lock for {home}")
     lock.acquire()
+    log_event("LOCK", f"Acquired CONAN_HOME lock for {home}")
     session = ConanHomeSession(
         path=home,
         runner=runner or ConanCommandRunner(),
@@ -114,4 +135,5 @@ def conan_home_session(
         try:
             session.cleanup()
         finally:
+            log_event("LOCK", f"Releasing CONAN_HOME lock for {home}", track=False)
             lock.release()

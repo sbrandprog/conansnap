@@ -122,6 +122,49 @@ def test_verification_root_cannot_be_inside_source_root(
         validate_preflight(loaded, layout, UnixPlatform(), user_home=tmp_path / "user-home")
 
 
+def test_debug_directory_cannot_overlap_home_or_staging(
+    export_data: dict[str, Any],
+    make_config_file: Any,
+    tmp_path: Path,
+) -> None:
+    export_data["debug"] = {"enabled": True}
+    loaded = load_config(make_config_file(export_data))
+    layout = make_layout(loaded, tmp_path)
+
+    for debug_base in (
+        layout.conan_home,
+        layout.conan_home / "nested",
+        layout.staging,
+        layout.staging / "nested",
+    ):
+        broken = replace(
+            layout,
+            debug_base=debug_base,
+            debug_root=debug_base / layout.export_id,
+            verify_root=debug_base / layout.export_id / "verify work",
+        )
+        with pytest.raises(PreflightError, match="Debug path"):
+            validate_preflight(
+                loaded, broken, UnixPlatform(), user_home=tmp_path / "user-home"
+            )
+
+
+def test_output_cannot_overlap_debug_base(
+    export_data: dict[str, Any],
+    make_config_file: Any,
+    tmp_path: Path,
+) -> None:
+    export_data["debug"] = {"enabled": True}
+    loaded = load_config(make_config_file(export_data))
+    layout = make_layout(loaded, tmp_path)
+    broken = replace(layout, output=layout.debug_base)
+
+    with pytest.raises(PreflightError, match="overlaps protected path"):
+        validate_preflight(
+            loaded, broken, UnixPlatform(), user_home=tmp_path / "user-home"
+        )
+
+
 def test_local_git_config_source_is_protected(
     export_data: dict[str, Any], make_config_file: Any, tmp_path: Path
 ) -> None:

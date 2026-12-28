@@ -6,6 +6,7 @@ from conansnap.capture.cleanup.rules import (
 )
 from conansnap.capture.staging import ensure_no_symlinks
 from conansnap.config.models import CleanupConfig
+from conansnap.diagnostics.actions import log_event
 from conansnap.errors import ExportError
 from conansnap.matching import PathMatcher
 from conansnap.model.graph import NodeContext
@@ -35,6 +36,15 @@ def cleanup_tree(root: Path, config: CleanupConfig, node: NodeContext) -> None:
         raise ExportError(
             f"Invalid cleanup configuration for {node.reference}: {exc}"
         ) from exc
+    log_event(
+        "CLEANUP",
+        f"Cleanup root {root} for {node.reference}: enabled={settings.enabled} "
+        f"builtins={sorted(settings.builtins)} "
+        f"rules={[getattr(rule, 'pattern', repr(rule)) for rule in settings.rules]} "
+        f"allowlist="
+        f"{[getattr(pattern, 'pattern', repr(pattern)) for pattern in settings.allowlist]}",
+        node=node.stable_id,
+    )
     if not settings.enabled:
         return
     cleaners = active_cleaners(settings)
@@ -58,6 +68,11 @@ def cleanup_tree(root: Path, config: CleanupConfig, node: NodeContext) -> None:
                     f"Cleanup encountered a symbolic link in {node.reference}: {entry}"
                 )
             if _is_allowlisted(child_relative, allowlist):
+                log_event(
+                    "CLEANUP",
+                    f"Preserved allowlisted path {child_relative.as_posix()}",
+                    node=node.stable_id,
+                )
                 continue
             try:
                 is_dir = entry.is_dir()
@@ -69,12 +84,27 @@ def cleanup_tree(root: Path, config: CleanupConfig, node: NodeContext) -> None:
                     walk(entry, child_relative, directory_matches)
                     if not any(entry.iterdir()):
                         entry.rmdir()
+                        log_event(
+                            "CLEANUP",
+                            f"Removed empty directory {child_relative.as_posix()}",
+                            node=node.stable_id,
+                        )
                 elif remove_all or any(
                     cleaner.matches(child_relative, False)
                     for cleaner in cleaners
                 ):
                     entry.unlink()
+                    log_event(
+                        "CLEANUP",
+                        f"Removed file {child_relative.as_posix()}",
+                        node=node.stable_id,
+                    )
             except OSError as exc:
+                log_event(
+                    "CLEANUP",
+                    f"Cleanup failed at {child_relative.as_posix()}: {exc}",
+                    node=node.stable_id,
+                )
                 raise ExportError(
                     f"Failed to apply cleanup rule in {node.reference} "
                     f"at {child_relative}: {exc}"

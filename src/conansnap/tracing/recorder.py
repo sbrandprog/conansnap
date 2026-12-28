@@ -1,6 +1,7 @@
 import json
 from pathlib import Path
 
+from conansnap.diagnostics.actions import log_event
 from conansnap.model.file_ops import FileOperation
 from conansnap.model.trace import CommandOperation
 
@@ -22,3 +23,20 @@ class TraceRecorder:
         with self.path.open("a", encoding="utf-8") as stream:
             stream.write(f"{serialized}\n")
             stream.flush()
+        if isinstance(operation, CommandOperation):
+            detail = (
+                f"command={operation.command!r} cwd={operation.cwd} "
+                f"shell={operation.shell} scope={operation.scope}"
+            )
+            kind = "command"
+        else:
+            detail = f"api={operation.api} cwd={operation.cwd}"
+            kind = "file"
+        log_event(
+            "TRACE",
+            f"Recorded {kind} operation {operation.operation_id} "
+            f"sequence={operation.sequence} for {operation.node.reference}: {detail}",
+            node=operation.node.stable_id,
+            phase=operation.phase,
+            operation=operation.operation_id,
+        )

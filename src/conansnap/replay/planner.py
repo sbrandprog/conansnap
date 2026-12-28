@@ -6,6 +6,7 @@ from pathlib import Path, PurePosixPath
 
 from conansnap.capture.staging import ensure_no_symlinks
 from conansnap.config.loader import LoadedConfig
+from conansnap.diagnostics.actions import is_action_log_enabled, log_event
 from conansnap.errors import ExportError
 from conansnap.layout import ExportLayout
 from conansnap.model.capture import AdditionalGeneratedTemplate, RawCapture
@@ -221,6 +222,20 @@ def _register_roots(
     registry.add_forbidden("forbidden-conan-home", platform.canonical_path(layout.conan_home))
     registry.add_forbidden("forbidden-user-home", platform.canonical_path(user_conan_home()))
     registry.add_forbidden("forbidden-staging", platform.canonical_path(layout.staging))
+    for mapping in snapshot_mappings:
+        materialized = layout.verify_root / "snapshot" / mapping.snapshot_path
+        log_event(
+            "RELOCATION",
+            f"{mapping.original_root} -> "
+            f"@@SNAPSHOT_ROOT:{mapping.identifier}@@ -> {materialized}",
+        )
+    for external_mapping in external_mappings:
+        log_event(
+            "RELOCATION",
+            f"{external_mapping.original_root} -> "
+            f"@@SNAPSHOT_EXTERNAL_ROOT:{external_mapping.identifier}@@ -> "
+            f"{external_mapping.original_root}",
+        )
     return registry, tuple(snapshot_mappings), tuple(external_mappings), node_root_ids
 
 
@@ -299,6 +314,11 @@ def _validate_additional_generated(
         if not rule.required:
             continue
         if not any(template.rule_index == index for template in active):
+            log_event(
+                "GENERATED",
+                f"Required generated capture rule did not match any active "
+                f"build root: {rule.glob!r}",
+            )
             raise ExportError(
                 f"Required generated capture rule did not match any build root: {rule.glob}"
             )
@@ -440,6 +460,14 @@ def _relocate_generated(
                 if not path_conflict:
                     continue
                 if candidate.additional and existing.additional:
+                    log_event(
+                        "GENERATED",
+                        f"Conflict between additional generated templates for node "
+                        f"{node_id} in root {candidate.root_id}: "
+                        f"{existing.destination.as_posix()} and "
+                        f"{candidate.destination.as_posix()}",
+                        node=node_id,
+                    )
                     raise ExportError(
                         f"Conflicting additional generated template destination for "
                         f"node {node_id} in root {candidate.root_id}: "
@@ -447,6 +475,13 @@ def _relocate_generated(
                         f"{candidate.destination.as_posix()}"
                     )
                 if candidate.additional or existing.additional:
+                    log_event(
+                        "GENERATED",
+                        f"Additional generated template conflicts with existing "
+                        f"generated template for node {node_id}: "
+                        f"{candidate.destination.as_posix()}",
+                        node=node_id,
+                    )
                     raise ExportError(
                         f"Additional generated template conflicts with existing "
                         f"generated template for node {node_id}: "
@@ -571,6 +606,14 @@ def _relocate_generated(
                     format=text_format,
                 )
             )
+            log_event(
+                "GENERATED",
+                f"Relocated generated template for node {node_id}: "
+                f"{selected.origin} -> root={selected.root_id} "
+                f"destination={selected.destination.as_posix()} "
+                f"storage={storage.as_posix()} format={text_format or 'binary'}",
+                node=node_id,
+            )
             if text_format is not None:
                 text_files.append(
                     ReplayGeneratedFile(selected.destination, text_format)
@@ -689,6 +732,26 @@ def build_replay_plan(
         capture.package_aliases,
         platform,
     )
+    for excluded_node_id in sorted(exclusions.excluded_node_ids):
+        excluded_node = merged_nodes.get(excluded_node_id)
+        reference = excluded_node.reference if excluded_node is not None else excluded_node_id
+        reason = (
+            f"package={excluded_node.package_folder}"
+            if excluded_node is not None and excluded_node.package_folder
+            else "configured external tool"
+        )
+        log_event(
+            "EXCLUSION",
+            f"Excluded node {excluded_node_id} ({reference}): {reason}",
+            node=excluded_node_id,
+        )
+    for tool in exclusions.tools:
+        log_event(
+            "EXCLUSION",
+            f"Excluded tool package {tool.name} ({tool.node_id}) roots="
+            f"{[str(root.canonical) for root in tool.roots]}",
+            node=tool.node_id,
+        )
     active_operations = [
         operation
         for operation in capture.operations
@@ -696,6 +759,11 @@ def build_replay_plan(
         and operation.phase in {"build", "package"}
     ]
     replay_node_ids = {operation.node.stable_id for operation in active_operations}
+    log_event(
+        "PLAN",
+        f"Active replay nodes={sorted(replay_node_ids)} "
+        f"active_operations={len(active_operations)}",
+    )
     nodes = {node_id: node for node_id, node in merged_nodes.items() if node_id in replay_node_ids}
     for operation in capture.operations:
         if operation.node.stable_id in exclusions.excluded_node_ids:
@@ -760,6 +828,26 @@ def build_replay_plan(
             replay_file = relocate_file_operation(rewritten_operation, registry)
             exclusions.ensure_clean_operation(replay_file, context)
             replay_operations[operation.operation_id] = replay_file
+    if is_action_log_enabled():
+        for operation in active_operations:
+            replay_operation = replay_operations[operation.operation_id]
+            if isinstance(replay_operation, ReplayCommand):
+                detail = (
+                    f"command={replay_operation.command!r} cwd={replay_operation.cwd} "
+                    f"environment={replay_operation.environment}"
+                )
+            else:
+                detail = (
+                    f"api={replay_operation.api} cwd={replay_operation.cwd} "
+                    f"parameters={replay_operation.parameters}"
+                )
+            log_event(
+                "REPLAY",
+                f"Relocated operation {operation.operation_id}: {detail}",
+                node=operation.node.stable_id,
+                phase=operation.phase,
+                operation=operation.operation_id,
+            )
 
     default_node_paths: dict[str, str] = {}
     for node_id in replay_node_ids:
@@ -854,6 +942,17 @@ def build_replay_plan(
             )
         replay_phases.append(ReplayPhase(node_id, event.phase, phase_operations))
 
+    artifact_plan = _artifact_plan(loaded, node_root_ids)
+    log_event(
+        "ARTIFACTS",
+        f"Configured CPack artifact globs={list(artifact_plan.globs)} "
+        f"build_roots={list(artifact_plan.build_roots)}",
+    )
+    log_event(
+        "PLAN",
+        f"Replay plan built: nodes={len(replay_nodes)} "
+        f"preparations={len(replay_preparations)} phases={len(replay_phases)}",
+    )
     return ReplayPlan(
         derived_root=derived_root,
         snapshot_roots=snapshot_mappings,
@@ -862,6 +961,6 @@ def build_replay_plan(
         preparations=tuple(replay_preparations),
         phases=tuple(replay_phases),
         system_path=os.pathsep.join(path.as_posix() for path in platform.system_path()),
-        artifacts=_artifact_plan(loaded, node_root_ids),
+        artifacts=artifact_plan,
         cleanup=loaded.config.cleanup,
     )

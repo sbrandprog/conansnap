@@ -3,6 +3,7 @@ from pathlib import Path
 
 from conansnap.capture.cleanup.engine import cleanup_tree
 from conansnap.capture.staging import ensure_no_symlinks
+from conansnap.diagnostics.actions import log_event
 from conansnap.errors import ExportError
 from conansnap.model.replay import ReplayPlan
 from conansnap.snapshot.bash import render_build_script
@@ -19,7 +20,13 @@ def _copy_tree(source: Path, destination: Path, description: str) -> None:
 
 
 def write_snapshot(plan: ReplayPlan, output: Path) -> Path:
+    log_event("SNAPSHOT", f"Generating snapshot at {output}")
     script = render_build_script(plan)
+    log_event(
+        "SNAPSHOT",
+        f"Rendered build.sh with {len(plan.nodes)} node(s), "
+        f"{len(plan.phases)} phase(s), {len(plan.preparations)} preparation(s)",
+    )
     for node_id, node in plan.nodes.items():
         if node_id != node.identifier:
             raise ExportError(f"Replay node key does not match its stable identity: {node_id}")
@@ -37,6 +44,12 @@ def write_snapshot(plan: ReplayPlan, output: Path) -> Path:
         raise ExportError(f"Failed to create snapshot output {output}: {exc}") from exc
     for node_id, node in plan.nodes.items():
         source_destination = output / "sources" / node_id
+        log_event(
+            "SNAPSHOT",
+            f"Copying frozen source for node {node_id}: "
+            f"{node.frozen_source} -> {source_destination}",
+            node=node_id,
+        )
         _copy_tree(
             node.frozen_source,
             source_destination,
@@ -45,9 +58,16 @@ def write_snapshot(plan: ReplayPlan, output: Path) -> Path:
         if plan.cleanup is not None:
             cleanup_tree(source_destination, plan.cleanup, node.node)
         if node.generated_source is not None:
+            generated_destination = output / "generated" / node_id
+            log_event(
+                "SNAPSHOT",
+                f"Copying generated templates for node {node_id}: "
+                f"{node.generated_source} -> {generated_destination}",
+                node=node_id,
+            )
             _copy_tree(
                 node.generated_source,
-                output / "generated" / node_id,
+                generated_destination,
                 f"Generated source for node {node_id}",
             )
 
@@ -57,4 +77,8 @@ def write_snapshot(plan: ReplayPlan, output: Path) -> Path:
         script_path.chmod(0o755)
     except OSError as exc:
         raise ExportError(f"Failed to write snapshot runner {script_path}: {exc}") from exc
+    log_event(
+        "SNAPSHOT",
+        f"Snapshot written to {output}; build.sh={len(script)} characters",
+    )
     return output

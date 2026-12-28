@@ -1,9 +1,11 @@
 import inspect
 import os
+import traceback
 from collections.abc import Callable
 from functools import wraps
 from typing import Any, cast
 
+from conansnap.diagnostics.actions import log_event
 from conansnap.errors import ExportError
 from conansnap.model.file_ops import FileOperation, validate_file_parameters
 from conansnap.tracing.state import TraceState, get_tracing_state
@@ -57,6 +59,30 @@ def unwrap_original(value: Any) -> Any:
     return current
 
 
+def log_interception_error(
+    state: TraceState,
+    api: str,
+    exc: BaseException,
+) -> None:
+    call_site = "unknown"
+    for frame in reversed(traceback.extract_stack()):
+        if "conansnap/tracing/" not in frame.filename.replace("\\", "/"):
+            call_site = f"{frame.filename}:{frame.lineno}"
+            break
+    node = state.node
+    phase = state.phase
+    trace = "".join(
+        traceback.format_exception(type(exc), exc, exc.__traceback__)
+    ).rstrip()
+    log_event(
+        "TRACE_ERROR",
+        f"Failed to intercept or record {api}: {type(exc).__name__}: {exc}\n"
+        f"api={api} call_site={call_site}\nTraceback:\n{trace}",
+        node=node.stable_id if node is not None else None,
+        phase=phase,
+    )
+
+
 def record_file_operation(
     state: TraceState,
     api: str,
@@ -64,10 +90,13 @@ def record_file_operation(
     parameters: dict[str, Any],
 ) -> None:
     if state.node is None or state.phase is None:
-        raise ExportError("Cannot record a file operation without active node and phase")
+        exc = ExportError("Cannot record a file operation without active node and phase")
+        log_interception_error(state, api, exc)
+        raise exc
     try:
         validated = validate_file_parameters(api, parameters)
     except ValueError as exc:
+        log_interception_error(state, api, exc)
         raise ExportError(f"Invalid traced file operation {api}: {exc}") from exc
     sequence, operation_id = state.recorder.next_operation_id()
     operation = FileOperation(
@@ -79,8 +108,12 @@ def record_file_operation(
         api=api,
         parameters=validated,
     )
-    with state.suspended():
-        state.recorder.record(operation)
+    try:
+        with state.suspended():
+            state.recorder.record(operation)
+    except BaseException as exc:
+        log_interception_error(state, api, exc)
+        raise
 
 
 def wrap_function(
@@ -101,9 +134,17 @@ def wrap_function(
             try:
                 bound = signature.bind(*args, **kwargs)
                 bound.apply_defaults()
-            except TypeError:
+            except TypeError as exc:
+                log_interception_error(state, api, exc)
                 return result
-            parameters = build_parameters(bound)
+            except BaseException as exc:
+                log_interception_error(state, api, exc)
+                raise
+            try:
+                parameters = build_parameters(bound)
+            except BaseException as exc:
+                log_interception_error(state, api, exc)
+                raise
             if parameters is not None:
                 record_file_operation(state, api, cwd, parameters)
             return result

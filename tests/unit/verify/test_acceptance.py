@@ -7,6 +7,7 @@ from typing import Any
 import pytest
 
 from conansnap.config.loader import load_config
+from conansnap.diagnostics.debug import open_debug_session
 from conansnap.errors import ExportError
 from conansnap.layout import ExportLayout
 from conansnap.platforms.unix import UnixPlatform
@@ -23,6 +24,21 @@ def make_layout(
     temp_root.mkdir()
     loaded = load_config(make_config_file(config_data))
     return ExportLayout.create(loaded, temp_root=temp_root, platform=UnixPlatform())
+
+
+def make_debug_layout(
+    tmp_path: Path,
+    config_data: dict[str, Any],
+    make_config_file: Any,
+) -> tuple[Any, ExportLayout]:
+    config_data["debug"] = {"enabled": True}
+    temp_root = tmp_path / "temporary"
+    temp_root.mkdir()
+    loaded = load_config(make_config_file(config_data))
+    layout = ExportLayout.create(
+        loaded, temp_root=temp_root, platform=UnixPlatform()
+    )
+    return loaded, layout
 
 
 def write_snapshot(path: Path, script: str) -> Path:
@@ -209,4 +225,95 @@ def test_verify_reports_cleanup_error_after_successful_builds(
     assert str(layout.verify_root) in message
     assert "denied" in message
     assert calls == [layout.verify_root]
+    original_rmtree(layout.verify_root)
+
+
+def test_verify_debug_keeps_logs_and_removes_work_after_success(
+    config_data: dict[str, Any],
+    make_config_file: Any,
+    tmp_path: Path,
+) -> None:
+    loaded, layout = make_debug_layout(tmp_path, config_data, make_config_file)
+    log = tmp_path / "verification.log"
+    snapshot = write_snapshot(tmp_path / "snapshot", artifact_script(log))
+
+    with open_debug_session(loaded, layout, UnixPlatform()) as debug:
+        verify_snapshot(layout, UnixPlatform(), snapshot)
+        debug_root = debug.root
+
+    assert debug_root is not None
+    assert not layout.verify_root.exists()
+    actions = (debug_root / "actions.log").read_text(encoding="utf-8")
+    assert "Verification environment" in actions
+    assert "Finished verification build 1" in actions
+    assert "Finished verification build 2" in actions
+    run1 = (debug_root / "verify/run-1.log").read_text(encoding="utf-8")
+    run2 = (debug_root / "verify/run-2.log").read_text(encoding="utf-8")
+    assert "Verification build 1" in run1
+    assert "Verification build 2" in run2
+    assert list((debug_root / "commands").glob("*verify-run-1.stdout.txt"))
+    assert list((debug_root / "commands").glob("*verify-run-2.stderr.txt"))
+    assert (debug_root / "verify work").exists() is False
+
+
+def test_verify_debug_preserves_failed_verification_copy_and_logs(
+    config_data: dict[str, Any],
+    make_config_file: Any,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    loaded, layout = make_debug_layout(tmp_path, config_data, make_config_file)
+    snapshot = write_snapshot(tmp_path / "snapshot", "exit 7\n")
+    calls: list[Path] = []
+    original_rmtree = shutil.rmtree
+
+    def track_rmtree(path: Path) -> None:
+        calls.append(path)
+        original_rmtree(path)
+
+    monkeypatch.setattr(acceptance.shutil, "rmtree", track_rmtree)
+
+    with open_debug_session(loaded, layout, UnixPlatform()):
+        with pytest.raises(ExportError, match="Verification build 1 failed with code 7"):
+            verify_snapshot(layout, UnixPlatform(), snapshot)
+        debug_root = layout.debug_root
+
+    assert calls == []
+    assert layout.verify_root.is_dir()
+    assert (layout.verify_root / "snapshot").is_dir()
+    assert debug_root is not None
+    actions = (debug_root / "actions.log").read_text(encoding="utf-8")
+    assert "Preserving verification root after failure" in actions
+    assert (debug_root / "verify/run-1.log").is_file()
+    assert "return_code: 7" in (debug_root / "verify/run-1.log").read_text(
+        encoding="utf-8"
+    )
+
+
+def test_verify_debug_cleanup_failure_reports_and_preserves_path(
+    config_data: dict[str, Any],
+    make_config_file: Any,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    loaded, layout = make_debug_layout(tmp_path, config_data, make_config_file)
+    snapshot = write_snapshot(tmp_path / "snapshot", artifact_script(tmp_path / "log"))
+    original_rmtree = shutil.rmtree
+
+    def failing_rmtree(path: Path) -> None:
+        raise OSError("denied")
+
+    monkeypatch.setattr(acceptance.shutil, "rmtree", failing_rmtree)
+
+    with open_debug_session(loaded, layout, UnixPlatform()):
+        with pytest.raises(ExportError) as error:
+            verify_snapshot(layout, UnixPlatform(), snapshot)
+        debug_root = layout.debug_root
+
+    message = str(error.value)
+    assert "Failed to clean verification root" in message
+    assert str(layout.verify_root) in message
+    assert layout.verify_root.is_dir()
+    assert debug_root is not None
+    assert (debug_root / "verify/run-2.log").is_file()
     original_rmtree(layout.verify_root)

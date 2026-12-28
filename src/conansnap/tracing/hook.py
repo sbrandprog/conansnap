@@ -2,6 +2,7 @@ from functools import wraps
 from pathlib import Path
 from typing import Any, cast
 
+from conansnap.diagnostics.actions import get_action_log, log_event
 from conansnap.errors import ExportError
 from conansnap.model.graph import NodeContext
 from conansnap.tracing.state import get_tracing_state
@@ -30,6 +31,12 @@ def _enter(conanfile: Any, phase: str) -> None:
         return
     node = NodeContext.from_conanfile(conanfile)
     _validate_main_source(node)
+    log_event(
+        "PHASE",
+        f"Entering phase {phase} for {node.reference}",
+        node=node.stable_id,
+        phase=phase,
+    )
     if state.capture is not None:
         with state.suspended():
             state.capture.record_phase(node, phase)
@@ -42,6 +49,20 @@ def _enter(conanfile: Any, phase: str) -> None:
     def wrapped(*args: Any, **kwargs: Any) -> Any:
         try:
             return method(*args, **kwargs)
+        except BaseException as exc:
+            get_action_log().log_exception(
+                exc,
+                node=node.stable_id,
+                phase=phase,
+            )
+            log_event(
+                "PHASE_ERROR",
+                f"Phase {phase} failed for {node.reference}: "
+                f"{type(exc).__name__}: {exc}",
+                node=node.stable_id,
+                phase=phase,
+            )
+            raise
         finally:
             state.reset()
 
@@ -58,24 +79,65 @@ def _reset() -> None:
 def _capture_source(conanfile: Any) -> None:
     state = get_tracing_state()
     if state is not None and state.capture is not None:
-        with state.suspended():
-            state.capture.capture_source(NodeContext.from_conanfile(conanfile))
+        node = NodeContext.from_conanfile(conanfile)
+        log_event(
+            "STAGING",
+            f"Capturing frozen source for {node.reference}",
+            node=node.stable_id,
+        )
+        try:
+            with state.suspended():
+                state.capture.capture_source(node)
+        except BaseException as exc:
+            get_action_log().log_exception(
+                exc,
+                node=node.stable_id,
+                phase="source",
+            )
+            raise
 
 
 def _capture_generated(conanfile: Any) -> None:
     state = get_tracing_state()
     if state is not None and state.capture is not None:
-        with state.suspended():
-            state.capture.capture_generated(NodeContext.from_conanfile(conanfile))
+        node = NodeContext.from_conanfile(conanfile)
+        log_event(
+            "STAGING",
+            f"Capturing generated templates for {node.reference}",
+            node=node.stable_id,
+        )
+        try:
+            with state.suspended():
+                state.capture.capture_generated(node)
+        except BaseException as exc:
+            get_action_log().log_exception(
+                exc,
+                node=node.stable_id,
+                phase="generate",
+            )
+            raise
 
 
-def _capture_additional_generated(conanfile: Any) -> None:
+def _capture_additional_generated(conanfile: Any, phase: str) -> None:
     state = get_tracing_state()
     if state is not None and state.capture is not None:
-        with state.suspended():
-            state.capture.capture_additional_generated(
-                NodeContext.from_conanfile(conanfile)
+        node = NodeContext.from_conanfile(conanfile)
+        log_event(
+            "GENERATED",
+            f"Capturing additional generated templates for {node.reference}",
+            node=node.stable_id,
+            phase=phase,
+        )
+        try:
+            with state.suspended():
+                state.capture.capture_additional_generated(node)
+        except BaseException as exc:
+            get_action_log().log_exception(
+                exc,
+                node=node.stable_id,
+                phase=phase,
             )
+            raise
 
 
 def _capture_dependency_aliases(conanfile: Any) -> None:
@@ -104,6 +166,13 @@ def pre_source(conanfile: Any) -> None:
 
 
 def post_source(conanfile: Any) -> None:
+    node = NodeContext.from_conanfile(conanfile)
+    log_event(
+        "PHASE",
+        f"Completed phase source for {node.reference}",
+        node=node.stable_id,
+        phase="source",
+    )
     _reset()
     _capture_source(conanfile)
 
@@ -115,6 +184,13 @@ def pre_generate(conanfile: Any) -> None:
 
 
 def post_generate(conanfile: Any) -> None:
+    node = NodeContext.from_conanfile(conanfile)
+    log_event(
+        "PHASE",
+        f"Completed phase generate for {node.reference}",
+        node=node.stable_id,
+        phase="generate",
+    )
     _reset()
     _capture_generated(conanfile)
 
@@ -126,14 +202,28 @@ def pre_build(conanfile: Any) -> None:
 
 
 def post_build(conanfile: Any) -> None:
+    node = NodeContext.from_conanfile(conanfile)
+    log_event(
+        "PHASE",
+        f"Completed phase build for {node.reference}",
+        node=node.stable_id,
+        phase="build",
+    )
     try:
         if callable(getattr(conanfile, "build", None)):
-            _capture_additional_generated(conanfile)
+            _capture_additional_generated(conanfile, "build")
     finally:
         _reset()
 
 
 def post_build_fail(conanfile: Any) -> None:
+    node = NodeContext.from_conanfile(conanfile)
+    log_event(
+        "PHASE",
+        f"Failed phase build for {node.reference}",
+        node=node.stable_id,
+        phase="build",
+    )
     _reset()
 
 
@@ -143,8 +233,15 @@ def pre_package(conanfile: Any) -> None:
 
 
 def post_package(conanfile: Any) -> None:
+    node = NodeContext.from_conanfile(conanfile)
+    log_event(
+        "PHASE",
+        f"Completed phase package for {node.reference}",
+        node=node.stable_id,
+        phase="package",
+    )
     try:
         if not callable(getattr(conanfile, "build", None)):
-            _capture_additional_generated(conanfile)
+            _capture_additional_generated(conanfile, "package")
     finally:
         _reset()

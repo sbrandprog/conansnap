@@ -3,9 +3,11 @@ import shlex
 import shutil
 import subprocess
 import sys
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
+from conansnap.diagnostics.actions import get_action_log, log_event
 from conansnap.errors import ExportError
 
 
@@ -31,7 +33,22 @@ class ConanCommandRunner:
             raise ExportError("Conan executable was not found in the exporter environment")
         return executable
 
-    def _execute(self, command: list[str], arguments: list[str], home: Path) -> ConanCommandResult:
+    def _execute(
+        self,
+        command: list[str],
+        arguments: list[str],
+        home: Path,
+        *,
+        label: str | None = None,
+    ) -> ConanCommandResult:
+        descriptor = label or "conan-command"
+        rendered = shlex.join(command)
+        started = time.perf_counter()
+        log_event(
+            "COMMAND",
+            f"Starting {descriptor}: {rendered}\n"
+            f"cwd={os.getcwd()}\nCONAN_HOME={home}",
+        )
         environment = os.environ.copy()
         environment["CONAN_HOME"] = str(home)
         try:
@@ -43,8 +60,25 @@ class ConanCommandRunner:
                 check=False,
             )
         except OSError as exc:
+            log_event("COMMAND", f"Failed to start {descriptor}: {exc}")
             raise ExportError(f"Failed to execute {shlex.join(command)}: {exc}") from exc
 
+        duration = time.perf_counter() - started
+        output_paths = get_action_log().write_command_output(
+            descriptor,
+            completed.stdout,
+            completed.stderr,
+        )
+        references = ""
+        if output_paths is not None:
+            references = (
+                f"\nstdout={output_paths[0]}\nstderr={output_paths[1]}"
+            )
+        log_event(
+            "COMMAND",
+            f"Finished {descriptor}: code={completed.returncode} "
+            f"duration={duration:.3f}s{references}",
+        )
         result = ConanCommandResult(
             arguments=tuple(arguments),
             return_code=completed.returncode,
@@ -61,8 +95,22 @@ class ConanCommandRunner:
             raise ExportError(message)
         return result
 
+    def _run_label(self, arguments: list[str]) -> str:
+        if arguments[:2] == ["graph", "info"]:
+            return "conan-graph-info"
+        if arguments[:2] == ["graph", "build-order"]:
+            return "conan-graph-build-order"
+        if arguments[:2] == ["config", "install"]:
+            return "conan-config-install"
+        return "conan-command"
+
     def run(self, arguments: list[str], home: Path) -> ConanCommandResult:
-        return self._execute([self._executable(), *arguments], arguments, home)
+        return self._execute(
+            [self._executable(), *arguments],
+            arguments,
+            home,
+            label=self._run_label(arguments),
+        )
 
     def run_traced(self, arguments: list[str], home: Path, trace_path: Path) -> ConanCommandResult:
         command = [
@@ -74,7 +122,7 @@ class ConanCommandRunner:
             "--",
             *arguments,
         ]
-        return self._execute(command, arguments, home)
+        return self._execute(command, arguments, home, label="conan-trace")
 
     def run_capture(
         self,
@@ -94,4 +142,4 @@ class ConanCommandRunner:
             "--",
             *arguments,
         ]
-        return self._execute(command, arguments, home)
+        return self._execute(command, arguments, home, label="conan-build")

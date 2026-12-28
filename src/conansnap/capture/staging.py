@@ -3,6 +3,7 @@ import os
 import shutil
 from pathlib import Path
 
+from conansnap.diagnostics.actions import log_event
 from conansnap.errors import ExportError
 from conansnap.model.capture import PhaseEvent
 from conansnap.model.graph import NodeContext
@@ -41,6 +42,7 @@ class CaptureStaging:
         self._captured_generated: dict[str, Path] = {}
         self._identities: dict[str, tuple[str, str | None, str, bool]] = {}
         self._package_aliases: dict[str, set[str]] = {}
+        log_event("STAGING", f"Capture staging initialized at {self.root}")
 
     def _register_identity(self, node: NodeContext) -> None:
         previous = self._identities.get(node.stable_id)
@@ -63,6 +65,12 @@ class CaptureStaging:
         with self.events_path.open("a", encoding="utf-8") as stream:
             stream.write(f"{serialized}\n")
             stream.flush()
+        log_event(
+            "PHASE",
+            f"Recorded phase {phase} for {node.reference}",
+            node=node.stable_id,
+            phase=phase,
+        )
 
     def record_package_alias(self, node: NodeContext, package_folder: str) -> None:
         self._register_identity(node)
@@ -85,6 +93,11 @@ class CaptureStaging:
         if node.source_folder is None:
             raise ExportError(f"Source folder is not available for node {node.reference}")
         source = Path(node.source_folder)
+        log_event(
+            "STAGING",
+            f"Staging source for {node.reference}: {source}",
+            node=node.stable_id,
+        )
         if not source.is_dir():
             raise ExportError(
                 f"Source folder is not a directory for node {node.reference}: {source}"
@@ -117,6 +130,12 @@ class CaptureStaging:
         except OSError as exc:
             raise ExportError(f"Failed to stage source for node {node.reference}: {exc}") from exc
         for excluded_path in excluded:
+            log_event(
+                "STAGING",
+                f"Excluded nested folder from frozen source of {node.reference}: "
+                f"{excluded_path}",
+                node=node.stable_id,
+            )
             try:
                 relative = excluded_path.relative_to(source_absolute)
             except ValueError:
@@ -129,6 +148,11 @@ class CaptureStaging:
                     break
                 parent = parent.parent
         self._captured_sources[node.stable_id] = destination
+        log_event(
+            "STAGING",
+            f"Staged source of {node.reference} to {destination}",
+            node=node.stable_id,
+        )
         return destination
 
     def capture_additional_generated(self, node: NodeContext) -> None:
@@ -139,6 +163,12 @@ class CaptureStaging:
         )
 
         rules = load_generated_capture_rules(self.root)
+        log_event(
+            "GENERATED",
+            f"Capturing additional generated files for {node.reference} "
+            f"with {len(rules)} rule(s)",
+            node=node.stable_id,
+        )
         capture_additional_generated(self.root, node, rules)
 
     def capture_generated(self, node: NodeContext) -> Path | None:
@@ -147,9 +177,19 @@ class CaptureStaging:
         if existing is not None:
             return existing
         if node.generators_folder is None:
+            log_event(
+                "STAGING",
+                f"No generators folder for {node.reference}",
+                node=node.stable_id,
+            )
             return None
         generated = Path(node.generators_folder)
         if not generated.exists():
+            log_event(
+                "STAGING",
+                f"Generators folder does not exist for {node.reference}: {generated}",
+                node=node.stable_id,
+            )
             return None
         if not generated.is_dir():
             raise ExportError(
@@ -157,6 +197,11 @@ class CaptureStaging:
             )
         ensure_no_symlinks(generated, f"Generated tree for node {node.reference}")
         destination = self.generated_root / node.stable_id
+        log_event(
+            "STAGING",
+            f"Staging generated tree of {node.reference}: {generated} -> {destination}",
+            node=node.stable_id,
+        )
         try:
             shutil.copytree(generated, destination)
         except OSError as exc:

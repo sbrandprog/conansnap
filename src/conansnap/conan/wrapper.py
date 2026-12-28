@@ -6,6 +6,11 @@ from pathlib import Path
 from packaging.version import Version
 
 from conansnap.capture.staging import CaptureStaging
+from conansnap.diagnostics.actions import (
+    NULL_ACTION_LOG,
+    activate_action_log,
+)
+from conansnap.diagnostics.debug import open_child_action_log
 from conansnap.errors import ConansnapError, ExportError
 from conansnap.tracing.preload import install_preload
 from conansnap.tracing.recorder import TraceRecorder
@@ -27,6 +32,27 @@ def run_conan(
     trace_path: Path | None = None,
     staging_root: Path | None = None,
     main_source_root: Path | None = None,
+) -> int:
+    child_log = (
+        open_child_action_log(staging_root)
+        if staging_root is not None
+        else NULL_ACTION_LOG
+    )
+    with activate_action_log(child_log):
+        try:
+            return _run_conan_inner(arguments, trace_path, staging_root, main_source_root)
+        except BaseException as exc:
+            child_log.log_exception(exc)
+            raise
+        finally:
+            child_log.close()
+
+
+def _run_conan_inner(
+    arguments: list[str],
+    trace_path: Path | None,
+    staging_root: Path | None,
+    main_source_root: Path | None,
 ) -> int:
     validate_runtime()
     capture: CaptureStaging | None

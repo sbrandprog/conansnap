@@ -45,6 +45,10 @@ class ExportLayout:
         )
         debug_base = output.parent / f"{output.name}.conansnap-debug"
         debug_root = debug_base / export_id if config.debug.enabled else None
+        if debug_root is not None:
+            verify_root = debug_root / "verify work"
+        else:
+            verify_root = selected_temp_root / f"conansnap verify {export_id}"
 
         return cls(
             export_id=export_id,
@@ -52,7 +56,7 @@ class ExportLayout:
             staging=selected_temp_root / f"conansnap-staging-{export_id}",
             conan_home=conan_home,
             conan_home_is_explicit=conan_home_is_explicit,
-            verify_root=selected_temp_root / f"conansnap verify {export_id}",
+            verify_root=verify_root,
             debug_base=debug_base,
             debug_root=debug_root,
         )

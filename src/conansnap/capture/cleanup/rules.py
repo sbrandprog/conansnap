@@ -8,6 +8,7 @@ from conansnap.config.models import (
     CleanupOverride,
     CleanupRule,
 )
+from conansnap.diagnostics.actions import log_event
 from conansnap.matching import GlobMatcher, PathMatcher, RegexMatcher
 from conansnap.model.graph import NodeContext
 
@@ -77,9 +78,16 @@ def resolve_cleanup(config: CleanupConfig, node: NodeContext) -> ResolvedCleanup
     builtins = _builtin_flags(config)
     rules = _compile_rules(config.rules)
     allowlist = _compile_allowlist(config.allowlist)
-    for override in config.overrides:
+    for override_index, override in enumerate(config.overrides):
         if not _override_matches(override, node):
             continue
+        log_event(
+            "CLEANUP",
+            f"Applying cleanup override {override_index} for {node.reference}: "
+            f"select={override.select.model_dump(mode='json', exclude_none=True)} "
+            f"settings={override.settings.model_dump(mode='json', exclude_none=True)}",
+            node=node.stable_id,
+        )
         settings = override.settings
         if settings.enabled is not None:
             enabled = settings.enabled
