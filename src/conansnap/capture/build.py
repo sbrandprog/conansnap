@@ -71,6 +71,7 @@ def capture_project(
         f"Starting original Conan build with {len(arguments)} arguments",
     )
     write_child_debug_context(layout.staging)
+    home.register_build_results(layout.staging)
     home.runner.run_capture(
         arguments,
         home.path,

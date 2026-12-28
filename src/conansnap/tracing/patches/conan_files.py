@@ -258,6 +258,25 @@ def _build_untargz(bound: inspect.BoundArguments) -> dict[str, Any] | None:
     }
 
 
+def _fallback_replace_prefix_in_pc_file(conanfile: Any, pc_file: Any, prefix: str) -> None:
+    del conanfile
+    path = os.fspath(pc_file)
+    with open(path, encoding="utf-8", newline="") as stream:
+        content = stream.read()
+    lines: list[str] = []
+    for line in content.splitlines(keepends=True):
+        if line.startswith("prefix="):
+            ending = ""
+            if line.endswith("\r\n"):
+                ending = "\r\n"
+            elif line.endswith(("\n", "\r")):
+                ending = line[-1]
+            line = f"prefix={prefix}{ending}"
+        lines.append(line)
+    with open(path, "w", encoding="utf-8", newline="") as stream:
+        stream.write("".join(lines))
+
+
 def _patch_symbol(
     modules: list[Any],
     attribute: str,
@@ -295,6 +314,10 @@ def install_conan_files_patches() -> None:
     files_module = importlib.import_module("conan.tools.files.files")
     copy_module = importlib.import_module("conan.tools.files.copy_pattern")
     patches_module = importlib.import_module("conan.tools.files.patches")
+    if not hasattr(package, "replace_prefix_in_pc_file") and not hasattr(
+        files_module, "replace_prefix_in_pc_file"
+    ):
+        vars(files_module)["replace_prefix_in_pc_file"] = _fallback_replace_prefix_in_pc_file
     wrappers: dict[int, Any] = {}
     _patch_symbol(
         [package, copy_module],
@@ -349,5 +372,6 @@ def install_conan_files_patches() -> None:
         _build_untargz,
         wrappers,
     )
-    if "untargz" not in vars(package) and "untargz" in vars(files_module):
-        vars(package)["untargz"] = vars(files_module)["untargz"]
+    for name in ("untargz", "replace_prefix_in_pc_file"):
+        if name not in vars(package) and name in vars(files_module):
+            vars(package)[name] = vars(files_module)[name]

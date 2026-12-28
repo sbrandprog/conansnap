@@ -32,6 +32,8 @@ def _cmake_mode(tokens: list[str], start: int) -> str | None:
     if start >= len(tokens) or not _executable(tokens[start], "cmake"):
         return None
     arguments = tokens[start + 1 :]
+    if "-E" in arguments or "-P" in arguments or "--version" in arguments:
+        return "other"
     if "--install" in arguments:
         return "install"
     if "--build" not in arguments:

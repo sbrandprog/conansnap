@@ -6,15 +6,13 @@ import pytest
 import yaml
 
 from conansnap.conan.commands import ConanCommandRunner
-from conansnap.config.loader import load_config
-from conansnap.layout import ExportLayout
-from conansnap.platforms.unix import UnixPlatform
-from conansnap.workflow import run_export
 
 pytestmark = pytest.mark.e2e
 
 
-def test_builtin_cmake_and_ninja_tool_packages_are_excluded(tmp_path: Path) -> None:
+def test_builtin_cmake_and_ninja_tool_packages_are_excluded(
+    tmp_path: Path, uvx_export: Any
+) -> None:
     fixture_root = Path(__file__).parents[1] / "fixtures"
     config_source = tmp_path / "conan-config"
     shutil.copytree(fixture_root / "conan_config", config_source)
@@ -115,14 +113,10 @@ class MainRecipe(ConanFile):
     }
     config_path = tmp_path / "conansnap.yaml"
     config_path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
-    temp_root = tmp_path / "temporary"
-    temp_root.mkdir()
-    loaded = load_config(config_path)
-    layout = ExportLayout.create(loaded, temp_root=temp_root)
+    completed = uvx_export(config_path, tmp_path)
 
-    result = run_export(loaded, layout, UnixPlatform())
-
-    assert result == output
+    assert completed.returncode == 0, (completed.stdout, completed.stderr)
+    assert completed.stdout.strip() == str(output)
     assert [path.name for path in (output / "sources").iterdir()] == ["main"]
     assert [path.name for path in (output / "generated").iterdir()] == ["main"]
     for root_name in ("sources", "generated"):

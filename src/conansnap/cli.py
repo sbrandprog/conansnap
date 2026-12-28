@@ -9,6 +9,7 @@ from conansnap.config.loader import load_config
 from conansnap.errors import ConansnapError
 from conansnap.layout import ExportLayout
 from conansnap.platforms.current import current_platform
+from conansnap.signals import export_signal_handlers
 from conansnap.workflow import run_export
 
 
@@ -47,10 +48,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     except ConansnapError as exc:
         print(f"conansnap: error: {exc}", file=sys.stderr)
         return exc.exit_code
+    except Exception as exc:
+        print(f"conansnap: error: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return 1
 
     print(snapshot_path)
     return 0
 
 
 def entrypoint() -> None:
-    raise SystemExit(main())
+    with export_signal_handlers():
+        raise SystemExit(main())

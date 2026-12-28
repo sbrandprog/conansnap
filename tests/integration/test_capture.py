@@ -49,9 +49,13 @@ class RecordingRunner(ConanCommandRunner):
         super().__init__()
         self.metadata_calls: list[list[str]] = []
         self.build_calls: list[list[str]] = []
+        self.cleanup_calls: list[list[str]] = []
 
     def run(self, arguments: list[str], home: Path) -> ConanCommandResult:
-        self.metadata_calls.append(arguments)
+        if arguments[:2] == ["cache", "clean"]:
+            self.cleanup_calls.append(arguments)
+        else:
+            self.metadata_calls.append(arguments)
         return super().run(arguments, home)
 
     def run_capture(
@@ -105,6 +109,7 @@ def test_single_conan_build_creates_raw_capture(
     assert len(runner.metadata_calls) == 2
     assert runner.metadata_calls[0][:2] == ["graph", "info"]
     assert runner.metadata_calls[1][:2] == ["graph", "build-order"]
+    assert runner.cleanup_calls == [["cache", "clean", "--source", "--build", "--temp"]]
     assert all(call[0] not in {"install", "create"} for call in runner.build_calls)
 
     assert len(capture.operations) == 2

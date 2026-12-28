@@ -1,3 +1,4 @@
+import json
 import os
 from pathlib import Path
 
@@ -201,6 +202,17 @@ def test_flags_trailing_slashes_lists_and_crlf_handling(tmp_path: Path) -> None:
         json_generated, "json", "generated.json"
     )
     assert str(cmake_pkg) not in rewritten_json
+
+    presets = (
+        '{"configurePresets": [{"environment": '
+        f'{{"PATH": "{cmake_pkg}/bin:/usr/bin", "UNCHANGED": "value"}}}}]}}\n'
+    )
+    rewritten_presets = exclusions.rewrite_generated_text(
+        presets, "json", "CMakePresets.json"
+    )
+    environment = json.loads(rewritten_presets)["configurePresets"][0]["environment"]
+    assert environment == {"PATH": "/usr/bin", "UNCHANGED": "value"}
+    assert '"UNCHANGED": "value"' in rewritten_presets
 
     multiline = f"echo hi\n\"{cmake}\" --version\nenv X=1 {cmake} --version\n"
     rewritten_multiline = exclusions.rewrite_command(

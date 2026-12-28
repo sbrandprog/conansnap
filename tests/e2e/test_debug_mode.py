@@ -80,6 +80,7 @@ def test_debug_bundle_logs_workflow_and_does_not_change_snapshot(
     export_data: dict[str, Any],
     make_config_file: Any,
     tmp_path: Path,
+    uvx_export: Any,
 ) -> None:
     plain_loaded, plain_layout = prepare_project(
         dict(export_data),
@@ -89,7 +90,10 @@ def test_debug_bundle_logs_workflow_and_does_not_change_snapshot(
         output_name="plain",
         home_name="home-plain",
     )
-    plain_output = run_export(plain_loaded, plain_layout, UnixPlatform())
+    plain_completed = uvx_export(plain_loaded.path, tmp_path)
+    plain_output = plain_layout.output
+    assert plain_completed.returncode == 0, (plain_completed.stdout, plain_completed.stderr)
+    assert plain_completed.stdout.strip() == str(plain_output)
     assert not plain_layout.debug_base.exists()
 
     debug_loaded, debug_layout = prepare_project(
@@ -100,7 +104,10 @@ def test_debug_bundle_logs_workflow_and_does_not_change_snapshot(
         output_name="debug",
         home_name="home-debug",
     )
-    debug_output = run_export(debug_loaded, debug_layout, UnixPlatform())
+    debug_completed = uvx_export(debug_loaded.path, tmp_path)
+    debug_output = debug_layout.output
+    assert debug_completed.returncode == 0, (debug_completed.stdout, debug_completed.stderr)
+    assert debug_completed.stdout.strip() == str(debug_output)
 
     assert tree_hashes(plain_output) == tree_hashes(debug_output)
     assert not (debug_output / ".conansnap-debug").exists()
@@ -108,9 +115,10 @@ def test_debug_bundle_logs_workflow_and_does_not_change_snapshot(
         ".conansnap-debug" in name or "actions.log" in name
         for name in tree_hashes(debug_output)
     )
-    debug_root = debug_layout.debug_root
-    assert debug_root is not None and debug_root.is_dir()
-    assert not debug_layout.verify_root.exists()
+    debug_roots = [path for path in debug_layout.debug_base.iterdir() if path.is_dir()]
+    assert len(debug_roots) == 1
+    debug_root = debug_roots[0]
+    assert not (debug_root / "verify work").exists()
     actions = (debug_root / "actions.log").read_text(encoding="utf-8")
     for expected in (
         "Effective configuration:",

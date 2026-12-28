@@ -3,7 +3,7 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from packaging.version import Version
+from packaging.version import InvalidVersion, Version
 
 from conansnap.capture.staging import CaptureStaging
 from conansnap.diagnostics.actions import (
@@ -20,9 +20,17 @@ from conansnap.tracing.state import TraceState, clear_tracing, configure_tracing
 def validate_runtime() -> None:
     if sys.version_info.major == 3 and sys.version_info.minor < 12:
         raise ExportError("Conansnap requires Python >= 3.12")
-    from conan import __version__
-
-    version = Version(__version__)
+    try:
+        from conan import __version__
+    except ImportError as exc:
+        raise ExportError(
+            "Conan is not available in the exporter Python environment; "
+            "standalone Conan executables are not supported"
+        ) from exc
+    try:
+        version = Version(__version__)
+    except InvalidVersion as exc:
+        raise ExportError(f"Unsupported Conan version {__version__!r}") from exc
     if version < Version("2.33.0") or version >= Version("3.0.0"):
         raise ExportError(f"Unsupported Conan version {version}; expected >=2.33.0,<3.0.0")
 
@@ -56,6 +64,7 @@ def _run_conan_inner(
 ) -> int:
     validate_runtime()
     capture: CaptureStaging | None
+    recorder: TraceRecorder | None
     if staging_root is not None:
         if trace_path is not None:
             raise ExportError("Trace path and staging root are mutually exclusive")
@@ -67,19 +76,26 @@ def _run_conan_inner(
         capture = None
         recorder = TraceRecorder(trace_path)
     else:
-        raise ExportError("Either trace path or staging root is required")
+        capture = None
+        recorder = None
 
-    configure_tracing(
-        TraceState(
-            recorder=recorder,
-            capture=capture,
-            main_source_root=str(main_source_root) if main_source_root else None,
+    if recorder is not None:
+        configure_tracing(
+            TraceState(
+                recorder=recorder,
+                capture=capture,
+                main_source_root=str(main_source_root) if main_source_root else None,
+            )
         )
-    )
     try:
-        install_preload()
-        from conan.cli.cli import main as conan_main
-
+        try:
+            install_preload()
+            from conan.cli.cli import main as conan_main
+        except Exception as exc:
+            raise ExportError(
+                "Failed to initialize Conan through the conansnap Python wrapper; "
+                "fallback to hook-only or standalone Conan is not supported"
+            ) from exc
         try:
             conan_main(arguments)
         except SystemExit as exc:
@@ -97,6 +113,7 @@ def build_parser() -> argparse.ArgumentParser:
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--trace", type=Path)
     mode.add_argument("--staging", type=Path)
+    mode.add_argument("--plain", action="store_true")
     parser.add_argument("--main-source-root", type=Path)
     parser.add_argument("conan_args", nargs=argparse.REMAINDER)
     return parser

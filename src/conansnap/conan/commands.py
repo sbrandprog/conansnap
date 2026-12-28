@@ -1,6 +1,5 @@
 import os
 import shlex
-import shutil
 import subprocess
 import sys
 import time
@@ -20,19 +19,6 @@ class ConanCommandResult:
 
 
 class ConanCommandRunner:
-    def __init__(self, executable: Path | None = None) -> None:
-        self.executable = executable
-
-    def _executable(self) -> str:
-        if self.executable is not None:
-            return str(self.executable)
-        executable_directory = Path(sys.executable).parent
-        search_path = os.pathsep.join([str(executable_directory), os.environ.get("PATH", "")])
-        executable = shutil.which("conan", path=search_path)
-        if executable is None:
-            raise ExportError("Conan executable was not found in the exporter environment")
-        return executable
-
     def _execute(
         self,
         command: list[str],
@@ -105,8 +91,16 @@ class ConanCommandRunner:
         return "conan-command"
 
     def run(self, arguments: list[str], home: Path) -> ConanCommandResult:
+        command = [
+            sys.executable,
+            "-m",
+            "conansnap.conan.wrapper",
+            "--plain",
+            "--",
+            *arguments,
+        ]
         return self._execute(
-            [self._executable(), *arguments],
+            command,
             arguments,
             home,
             label=self._run_label(arguments),

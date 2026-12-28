@@ -1,3 +1,4 @@
+import json
 import os
 import re
 from dataclasses import dataclass, replace
@@ -377,6 +378,27 @@ class ExternalToolExclusions:
             line, context, separators=":;", skip_spaces=True
         )
 
+    def _rewrite_generated_json_path_lists(self, text: str, context: str) -> str:
+        string = r'"(?:\\.|[^"\\])*"'
+        pattern = re.compile(rf"({string})(\s*:\s*)({string})")
+
+        def replace(match: re.Match[str]) -> str:
+            raw_name, separator, raw_value = match.groups()
+            try:
+                name = json.loads(raw_name)
+                value = json.loads(raw_value)
+            except json.JSONDecodeError as exc:
+                raise ExportError(f"Invalid JSON generated content in {context}: {exc}") from exc
+            if not isinstance(name, str) or not isinstance(value, str):
+                return match.group(0)
+            if not is_path_list_variable(name) or not self._scan(value):
+                return match.group(0)
+            rewritten = self.rewrite_environment_value(name, value, context)
+            encoded = json.dumps(rewritten, ensure_ascii=False)
+            return f"{raw_name}{separator}{encoded}"
+
+        return pattern.sub(replace, text)
+
     def rewrite_generated_text(
         self,
         text: str,
@@ -407,6 +429,8 @@ class ExternalToolExclusions:
             result = "".join(rewritten_lines)
             self._ensure_clean(result, context)
             return result
+        if text_format == "json":
+            text = self._rewrite_generated_json_path_lists(text, context)
         separators = {"cmake": ";", "json": ","}.get(text_format, ":")
         return self._rewrite_generic_text(
             text,

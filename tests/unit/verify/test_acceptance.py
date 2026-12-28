@@ -228,6 +228,26 @@ def test_verify_reports_cleanup_error_after_successful_builds(
     original_rmtree(layout.verify_root)
 
 
+def test_verify_cleans_after_base_exception(
+    config_data: dict[str, Any],
+    make_config_file: Any,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    layout = make_layout(tmp_path, config_data, make_config_file)
+    snapshot = write_snapshot(tmp_path / "snapshot", "exit 0")
+
+    def interrupt(*args: Any, **kwargs: Any) -> None:
+        raise KeyboardInterrupt("interrupted")
+
+    monkeypatch.setattr(acceptance, "_run_build", interrupt)
+
+    with pytest.raises(ExportError, match="Snapshot verification failed: interrupted"):
+        verify_snapshot(layout, UnixPlatform(), snapshot)
+
+    assert not layout.verify_root.exists()
+
+
 def test_verify_debug_keeps_logs_and_removes_work_after_success(
     config_data: dict[str, Any],
     make_config_file: Any,

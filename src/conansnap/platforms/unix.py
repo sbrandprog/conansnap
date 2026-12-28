@@ -23,9 +23,14 @@ class UnixPathLock(PlatformLock):
             raise ExportError(f"Failed to open lock file {self.lock_path}: {exc}") from exc
         try:
             fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError as exc:
-            os.close(descriptor)
-            raise ExportError(f"Failed to acquire lock for {self.protected_path}: {exc}") from exc
+        except BaseException as exc:
+            try:
+                os.close(descriptor)
+            except OSError:
+                pass
+            if isinstance(exc, OSError):
+                raise ExportError(f"Failed to acquire lock for {self.protected_path}: {exc}") from exc
+            raise
         self._file_descriptor = descriptor
 
     def release(self) -> None:
@@ -34,9 +39,12 @@ class UnixPathLock(PlatformLock):
         if descriptor is None:
             return
         try:
-            fcntl.flock(descriptor, fcntl.LOCK_UN)
-        finally:
-            os.close(descriptor)
+            try:
+                fcntl.flock(descriptor, fcntl.LOCK_UN)
+            finally:
+                os.close(descriptor)
+        except OSError as exc:
+            raise ExportError(f"Failed to release lock for {self.protected_path}: {exc}") from exc
 
 
 class UnixPlatform(PlatformAdapter):

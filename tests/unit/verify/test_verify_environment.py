@@ -2,6 +2,7 @@ from pathlib import Path
 
 import pytest
 
+from conansnap.errors import ExportError
 from conansnap.platforms.unix import UnixPlatform
 from conansnap.verify.environment import verification_environment
 
@@ -25,3 +26,37 @@ def test_verification_environment_uses_system_baseline_and_empty_conan_home(
     assert "SECRET_VALUE" not in environment
     assert "/custom/bin" not in environment["PATH"]
     assert "/original/conan-home" not in environment.values()
+
+
+def test_verification_environment_rejects_conan_in_constructed_path(tmp_path: Path) -> None:
+    clean_bin = tmp_path / "clean-bin"
+    fake_bin = tmp_path / "fake-system-bin"
+    clean_bin.mkdir()
+    fake_bin.mkdir()
+    fake_conan = fake_bin / "conan"
+    fake_conan.write_text("", encoding="utf-8")
+    fake_conan.chmod(0o755)
+
+    class FakeConanPlatform(UnixPlatform):
+        def system_path(self) -> tuple[Path, ...]:
+            return (clean_bin, fake_bin)
+
+    with pytest.raises(ExportError) as error:
+        verification_environment(FakeConanPlatform(), tmp_path / "conan-home")
+
+    assert "Verification PATH must not contain a conan executable" in str(error.value)
+    assert str(fake_conan) in str(error.value)
+
+
+def test_verification_environment_ignores_non_executable_conan_file(tmp_path: Path) -> None:
+    system_bin = tmp_path / "system-bin"
+    system_bin.mkdir()
+    (system_bin / "conan").write_text("", encoding="utf-8")
+
+    class NonExecutableConanPlatform(UnixPlatform):
+        def system_path(self) -> tuple[Path, ...]:
+            return (system_bin,)
+
+    environment = verification_environment(NonExecutableConanPlatform(), tmp_path / "conan-home")
+
+    assert environment["PATH"] == str(system_bin)

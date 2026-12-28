@@ -37,6 +37,9 @@ def operation(command: str, return_code: int = 0, ignore_errors: bool = False) -
         ("cmake --install build", "install"),
         ("cmake --build build --target install", "install"),
         ("cmake --build build --target all", "other"),
+        ("cmake -E touch file", "other"),
+        ("cmake -P script.cmake", "other"),
+        ("cmake --version", "other"),
         ("custom --arg value", "other"),
     ],
 )

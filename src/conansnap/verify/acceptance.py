@@ -218,10 +218,11 @@ def verify_snapshot(layout: ExportLayout, platform: PlatformAdapter, snapshot: P
         "VERIFY",
         f"Preparing verification: snapshot={snapshot} root={verify_root}",
     )
-    _create_verify_root(verify_root)
-
-    failure: Exception | None = None
+    created = False
+    failure: BaseException | None = None
     try:
+        _create_verify_root(verify_root)
+        created = True
         snapshot_copy = verify_root / "snapshot"
         conan_home = verify_root / "conan-home"
         _copy_snapshot(snapshot, snapshot_copy)
@@ -234,18 +235,18 @@ def verify_snapshot(layout: ExportLayout, platform: PlatformAdapter, snapshot: P
         )
         for run_number in (1, 2):
             _run_build(snapshot_copy, verify_root, environment, run_number)
-    except Exception as exc:
+    except BaseException as exc:
         failure = exc
         log_event("VERIFY", f"Verification failed: {exc}")
 
     cleanup_failure: str | None = None
-    if failure is not None and debug_enabled:
+    if created and failure is not None and debug_enabled:
         log_event(
             "VERIFY",
             f"Preserving verification root after failure for diagnostics: {verify_root}",
             track=False,
         )
-    else:
+    elif created:
         log_event(
             "VERIFY",
             f"Cleaning verification root {verify_root}",

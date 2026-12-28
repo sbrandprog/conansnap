@@ -27,10 +27,10 @@ def run_export(loaded: LoadedConfig, layout: ExportLayout, platform: PlatformAda
             with output_session(loaded, layout, platform) as output:
                 with conan_home_session(loaded, layout, platform) as home:
                     capture = capture_project(loaded, layout, platform, home)
-                plan = build_replay_plan(loaded, capture, layout, platform)
-                write_snapshot(plan, output)
-                verify_snapshot(layout, platform, output)
-                result = output
+                    plan = build_replay_plan(loaded, capture, layout, platform)
+                    write_snapshot(plan, output)
+                    verify_snapshot(layout, platform, output)
+                    result = output
         except BaseException as exc:
             debug.log_exception(exc)
             try:
