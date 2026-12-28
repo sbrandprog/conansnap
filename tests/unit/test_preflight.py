@@ -111,6 +111,17 @@ def test_debug_directory_cannot_overlap_source_root(
         validate_preflight(loaded, layout, UnixPlatform(), user_home=tmp_path / "user-home")
 
 
+def test_verification_root_cannot_be_inside_source_root(
+    export_data: dict[str, Any], make_config_file: Any, tmp_path: Path
+) -> None:
+    loaded = load_config(make_config_file(export_data))
+    layout = make_layout(loaded, tmp_path)
+    layout = replace(layout, verify_root=Path(str(loaded.config.project.source_root)) / "verify")
+
+    with pytest.raises(PreflightError, match="Verification root"):
+        validate_preflight(loaded, layout, UnixPlatform(), user_home=tmp_path / "user-home")
+
+
 def test_local_git_config_source_is_protected(
     export_data: dict[str, Any], make_config_file: Any, tmp_path: Path
 ) -> None:

@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 
 from conansnap.capture.build import capture_project
+from conansnap.cli import main
 from conansnap.conan.home import conan_home_session
 from conansnap.config.loader import load_config
 from conansnap.layout import ExportLayout
@@ -158,3 +159,84 @@ def test_cmake_cpack_snapshot_relocates_and_runs_twice_without_conan(
     assert tree_hashes(output) == original_hashes
     assert not (output / "work").exists()
     assert not (output / "out").exists()
+
+
+def prepare_cli_project(
+    tmp_path: Path,
+    export_data: dict[str, Any],
+    make_config_file: Any,
+    artifacts_globs: list[str],
+) -> tuple[Path, Path]:
+    fixture_root = Path(__file__).parents[1] / "fixtures"
+    project = tmp_path / "project with spaces"
+    shutil.copytree(fixture_root / "projects/minimal_cmake", project)
+    shutil.copytree(fixture_root / "conan_config", tmp_path / "conan-config")
+    (tmp_path / "conan.lock").write_text('{"version": "0.5"}\n', encoding="utf-8")
+    export_data["project"] = {
+        "recipe": "./project with spaces/conanfile.py",
+        "source_root": "./project with spaces",
+    }
+    export_data["output"] = "./snapshot output"
+    export_data["conan_home"] = {
+        "path": "./isolated-home",
+        "config_install": [{"source": "./conan-config", "type": "dir"}],
+    }
+    export_data["artifacts"] = {"globs": artifacts_globs}
+    return make_config_file(export_data), tmp_path / "snapshot output"
+
+
+def install_fixed_temp_platform(monkeypatch: pytest.MonkeyPatch, temp_root: Path) -> None:
+    temp_root.mkdir()
+
+    class FixedTempPlatform(UnixPlatform):
+        def temporary_root(self) -> Path:
+            return temp_root
+
+    monkeypatch.setattr("conansnap.cli.current_platform", lambda: FixedTempPlatform())
+
+
+def test_full_cli_export_runs_verification_and_prints_snapshot_path(
+    export_data: dict[str, Any],
+    make_config_file: Any,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    config_path, output = prepare_cli_project(
+        tmp_path, export_data, make_config_file, ["*.tar.gz"]
+    )
+    temp_root = tmp_path / "export temporary"
+    install_fixed_temp_platform(monkeypatch, temp_root)
+
+    assert main(["--config", str(config_path)]) == 0
+
+    captured = capsys.readouterr()
+    assert captured.out.strip() == str(output)
+    assert {path.name for path in output.iterdir()} == {"build.sh", "sources", "generated"}
+    assert not (output / "work").exists()
+    assert not (output / "out").exists()
+    assert list(temp_root.glob("conansnap verify*")) == []
+
+
+def test_cli_export_fails_when_verification_produces_no_artifacts(
+    export_data: dict[str, Any],
+    make_config_file: Any,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    config_path, output = prepare_cli_project(
+        tmp_path, export_data, make_config_file, ["*.missing-artifact"]
+    )
+    temp_root = tmp_path / "export temporary"
+    install_fixed_temp_platform(monkeypatch, temp_root)
+
+    assert main(["--config", str(config_path)]) == 1
+
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "Verification build 1 failed" in captured.err
+    assert "no CPack artifacts matched" in captured.err
+    assert output.is_dir()
+    assert (output / "build.sh").is_file()
+    assert list(temp_root.glob("conansnap verify*")) == []

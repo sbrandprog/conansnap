@@ -102,6 +102,29 @@ def _validate_debug_paths(
                 )
 
 
+def _validate_verify_paths(
+    loaded: LoadedConfig,
+    layout: ExportLayout,
+    user_home: Path,
+    canonical: dict[Path, Path],
+) -> None:
+    verify_root = canonical[layout.verify_root]
+    sensitive = (
+        layout.output,
+        _recipe_directory(loaded),
+        Path(loaded.config.project.source_root or _recipe_directory(loaded)),
+        layout.conan_home,
+        user_home,
+        layout.staging,
+    )
+    for sensitive_path in sensitive:
+        if paths_overlap(verify_root, canonical[sensitive_path]):
+            raise PreflightError(
+                f"Verification root {layout.verify_root} overlaps protected working path "
+                f"{sensitive_path}"
+            )
+
+
 def validate_preflight(
     loaded: LoadedConfig,
     layout: ExportLayout,
@@ -129,6 +152,7 @@ def validate_preflight(
     original_paths = {canonical[path]: path for path in protected_original}
     _validate_no_overlap(output, protected_paths, original_paths)
     _validate_debug_paths(loaded, layout, selected_user_home, canonical)
+    _validate_verify_paths(loaded, layout, selected_user_home, canonical)
 
     return PreflightResult(
         output=output,
