@@ -1,5 +1,6 @@
 import inspect
 import os
+import re
 import subprocess
 from collections.abc import Callable
 from functools import wraps
@@ -57,10 +58,81 @@ def _environment(
     return environment
 
 
+_ENV_ASSIGNMENT = re.compile(
+    r"(?:^|[;&|\s])(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)="
+)
+_ENV_UNSET = re.compile(r"(?:^|[;&|\s])unset\s+([A-Za-z_][A-Za-z0-9_]*)")
+_ENV_SOURCE = re.compile(
+    r"""(?:^|[;&|\s])(?:\.|source)\s+(?:"([^"]+)"|'([^']+)'|([^\s;]+))"""
+)
+
+
+def _explicit_environment(
+    conanfile: Any,
+    env: Any,
+    scope: str,
+) -> tuple[str, ...]:
+    names: set[str] = set()
+    if isinstance(env, dict):
+        names.update(str(key) for key in env)
+        return tuple(sorted(names))
+    selected_env = env
+    if selected_env == "":
+        selected_env = "conanbuild" if scope == "build" else "conanrun"
+    envfiles = (
+        [selected_env] if selected_env and isinstance(selected_env, str) else (selected_env or [])
+    )
+    if not envfiles:
+        return ()
+
+    def parse_file(candidate: str, visited: set[str]) -> None:
+        if candidate in visited or not os.path.isfile(candidate):
+            return
+        visited.add(candidate)
+        try:
+            with open(candidate, encoding="utf-8", errors="replace") as stream:
+                content = stream.read()
+        except OSError:
+            return
+        for match in _ENV_ASSIGNMENT.finditer(content):
+            names.add(match.group(1))
+        for match in _ENV_UNSET.finditer(content):
+            names.add(match.group(1))
+        directory = os.path.dirname(candidate)
+        for match in _ENV_SOURCE.finditer(content):
+            referenced = match.group(1) or match.group(2) or match.group(3)
+            if not referenced:
+                continue
+            if not os.path.isabs(referenced):
+                referenced = os.path.join(directory, referenced)
+            parse_file(referenced, visited)
+            if not referenced.endswith((".sh", ".bat", ".ps1")):
+                parse_file(f"{referenced}.sh", visited)
+
+    envfiles_folder = conanfile.generators_folder or os.getcwd()
+    visited: set[str] = set()
+    for entry in envfiles:
+        if not isinstance(entry, str):
+            continue
+        candidates: list[str] = []
+        if os.path.isabs(entry):
+            candidates.append(entry)
+            if not entry.endswith((".sh", ".bat", ".ps1")):
+                candidates.append(f"{entry}.sh")
+        else:
+            candidates.append(os.path.join(envfiles_folder, entry))
+            if not entry.endswith((".sh", ".bat", ".ps1")):
+                candidates.append(os.path.join(envfiles_folder, f"{entry}.sh"))
+        for candidate in candidates:
+            parse_file(candidate, visited)
+    return tuple(sorted(names))
+
+
 def _record(
     state: TraceState,
     bound: inspect.BoundArguments,
     environment: dict[str, str],
+    explicit_environment: tuple[str, ...],
     return_code: int,
 ) -> None:
     if state.node is None or state.phase is None:
@@ -82,6 +154,7 @@ def _record(
             ignore_errors=bound.arguments.get("ignore_errors", False),
             quiet=bound.arguments.get("quiet", False),
             return_code=return_code,
+            explicit_environment=explicit_environment,
         )
         state.recorder.record(operation)
 
@@ -106,6 +179,11 @@ def wrap_conanfile_run(original: Callable[..., Any]) -> Callable[..., Any]:
                     bound.arguments.get("scope", "build"),
                     bound.arguments.get("cwd"),
                 )
+                explicit_names = _explicit_environment(
+                    self,
+                    bound.arguments.get("env"),
+                    bound.arguments.get("scope", "build"),
+                )
             from conan.internal.util import runners
 
             original_conan_run = runners.conan_run
@@ -121,13 +199,19 @@ def wrap_conanfile_run(original: Callable[..., Any]) -> Callable[..., Any]:
                 result = original(self, *args, **kwargs)
             except BaseException:
                 if return_codes:
-                    _record(state, bound, environment, return_codes[-1])
+                    _record(
+                        state,
+                        bound,
+                        environment,
+                        explicit_names,
+                        return_codes[-1],
+                    )
                 raise
             finally:
                 runners.conan_run = original_conan_run
 
             return_code = result if isinstance(result, int) else return_codes[-1]
-            _record(state, bound, environment, return_code)
+            _record(state, bound, environment, explicit_names, return_code)
             return result
         finally:
             state.end_operation()

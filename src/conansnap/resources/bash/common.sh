@@ -25,6 +25,7 @@ declare -A CONANSNAP_PREPARED_NODES=()
 declare -a CONANSNAP_MATCHES=()
 CONANSNAP_VALUE=
 CONANSNAP_INTERNAL_ERROR=0
+CONANSNAP_RESOLUTION_PATH=${CONANSNAP_SYSTEM_PATH:-}
 
 conansnap_error() {
     printf 'conansnap: %s\n' "$*" >&2
@@ -37,60 +38,87 @@ conansnap_initialize_roots() {
     done
 }
 
-conansnap_materialize_text() {
-    local rest=$1
-    local result=
-    local identifier needle prefix
-    local best_needle best_replacement best_prefix
-    local best_index index offset
+conansnap_resolve_external_executable() {
+    local basename=$1
+    if [[ -z $basename || $basename == *"/"* || $basename == "." || $basename == ".." ]]; then
+        conansnap_error "invalid external executable name: $basename"
+        return 1
+    fi
+    local search_path
+    if [[ -v CONANSNAP_RESOLUTION_PATH ]]; then
+        search_path=$CONANSNAP_RESOLUTION_PATH
+    else
+        search_path=$CONANSNAP_SYSTEM_PATH
+    fi
+    local saved_path=$PATH resolved status
+    PATH=$search_path
+    resolved=$(command -v -- "$basename" 2>/dev/null)
+    status=$?
+    PATH=$saved_path
+    if [[ $status -ne 0 || -z $resolved ]]; then
+        conansnap_error "external executable not found in PATH: $basename"
+        return 1
+    fi
+    if [[ $resolved != */* ]]; then
+        conansnap_error "external executable resolved to non-file command: $basename"
+        return 1
+    fi
+    if [[ $resolved != /* ]]; then
+        resolved=$PWD/$resolved
+    fi
+    if [[ ! -f $resolved || ! -x $resolved ]]; then
+        conansnap_error "resolved external executable is not executable: $basename -> $resolved"
+        return 1
+    fi
+    CONANSNAP_REPLACEMENT=$resolved
+}
 
-    while [[ $rest == *"@@SNAPSHOT_"* ]]; do
-        best_index=-1
-        best_needle=
-        best_replacement=
-        best_prefix=
-        for identifier in "${!CONANSNAP_SNAPSHOT_ROOTS[@]}"; do
-            needle="@@SNAPSHOT_ROOT:${identifier}@@"
-            if [[ $rest == *"$needle"* ]]; then
-                prefix=${rest%%"$needle"*}
-                index=${#prefix}
-                if ((best_index < 0 || index < best_index)); then
-                    best_index=$index
-                    best_needle=$needle
-                    best_replacement=${CONANSNAP_SNAPSHOT_ROOTS["$identifier"]}
-                    best_prefix=$prefix
-                fi
+conansnap_materialize_text() {
+    local text=$1
+    if [[ $text != *"@@SNAPSHOT_"* ]]; then
+        CONANSNAP_VALUE=$text
+        return 0
+    fi
+    local result= rest index=0 length=${#text} prefix
+    while ((index < length)); do
+        rest=${text:index}
+        if [[ $rest == "@@SNAPSHOT_"* ]]; then
+            if ! conansnap_placeholder_at "$rest"; then
+                conansnap_error "unknown snapshot placeholder in: $rest"
+                return 1
             fi
-        done
-        for identifier in "${!CONANSNAP_EXTERNAL_ROOTS[@]}"; do
-            needle="@@SNAPSHOT_EXTERNAL_ROOT:${identifier}@@"
-            if [[ $rest == *"$needle"* ]]; then
-                prefix=${rest%%"$needle"*}
-                index=${#prefix}
-                if ((best_index < 0 || index < best_index)); then
-                    best_index=$index
-                    best_needle=$needle
-                    best_replacement=${CONANSNAP_EXTERNAL_ROOTS["$identifier"]}
-                    best_prefix=$prefix
-                fi
-            fi
-        done
-        if ((best_index < 0)); then
-            conansnap_error "unknown snapshot placeholder in: $rest"
-            return 1
+            result+=$CONANSNAP_REPLACEMENT
+            index=$((index + ${#CONANSNAP_PLACEHOLDER}))
+            continue
         fi
-        result+=$best_prefix$best_replacement
-        offset=$((best_index + ${#best_needle}))
-        rest=${rest:offset}
+        if [[ $rest == *"@@SNAPSHOT_"* ]]; then
+            prefix=${rest%%"@@SNAPSHOT_"*}
+            result+=$prefix
+            index=$((index + ${#prefix}))
+            continue
+        fi
+        result+=$rest
+        break
     done
-    CONANSNAP_VALUE=$result$rest
+    CONANSNAP_VALUE=$result
 }
 
 conansnap_placeholder_at() {
     local text=$1
-    local identifier needle
+    local identifier needle rest basename placeholder
     CONANSNAP_PLACEHOLDER=
     CONANSNAP_REPLACEMENT=
+    if [[ $text == "@@SNAPSHOT_EXTERNAL_EXECUTABLE:"* ]]; then
+        rest=${text#@@SNAPSHOT_EXTERNAL_EXECUTABLE:}
+        basename=${rest%%@@*}
+        if [[ $rest == "$basename@@"* ]]; then
+            if ! conansnap_resolve_external_executable "$basename"; then
+                return 1
+            fi
+            CONANSNAP_PLACEHOLDER="@@SNAPSHOT_EXTERNAL_EXECUTABLE:${basename}@@"
+            return 0
+        fi
+    fi
     for identifier in "${!CONANSNAP_SNAPSHOT_ROOTS[@]}"; do
         needle="@@SNAPSHOT_ROOT:${identifier}@@"
         if [[ $text == "$needle"* ]]; then

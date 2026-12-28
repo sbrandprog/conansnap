@@ -81,7 +81,11 @@ conansnap_prepare_node() {
     local node_id=$1
     local source_root_id=$2
     local generators_root_id=$3
-    shift 3
+    local template_path_set=$4
+    local template_path=$5
+    local template_cwd_set=$6
+    local template_cwd=$7
+    shift 7
     if [[ -n ${CONANSNAP_PREPARED_NODES["$node_id"]+present} ]]; then
         return 0
     fi
@@ -109,10 +113,36 @@ conansnap_prepare_node() {
             conansnap_error "failed to copy generated templates for node $node_id"
             return 1
         fi
+        local saved_resolution_path=$CONANSNAP_RESOLUTION_PATH
+        local saved_directory=$PWD
+        if [[ $template_cwd_set == 1 ]]; then
+            if ! conansnap_materialize_text "$template_cwd"; then
+                CONANSNAP_RESOLUTION_PATH=$saved_resolution_path
+                return 1
+            fi
+            if ! CDPATH= cd -P -- "$CONANSNAP_VALUE"; then
+                conansnap_error "cannot enter template working directory: $CONANSNAP_VALUE"
+                CONANSNAP_RESOLUTION_PATH=$saved_resolution_path
+                CDPATH= cd -P -- "$saved_directory"
+                return 1
+            fi
+        fi
+        if [[ $template_path_set == 1 ]]; then
+            if ! conansnap_materialize_text "$template_path"; then
+                CONANSNAP_RESOLUTION_PATH=$saved_resolution_path
+                CDPATH= cd -P -- "$saved_directory"
+                return 1
+            fi
+            CONANSNAP_RESOLUTION_PATH=$CONANSNAP_VALUE
+        else
+            CONANSNAP_RESOLUTION_PATH=$CONANSNAP_SYSTEM_PATH
+        fi
+        local materialize_status=0
         while (($#)); do
             if (($# < 2)); then
                 conansnap_error "invalid generated template mapping for node $node_id"
-                return 1
+                materialize_status=1
+                break
             fi
             text_format=$1
             relative_path=$2
@@ -120,12 +150,22 @@ conansnap_prepare_node() {
             destination=$generators_root/$relative_path
             if [[ ! -f $destination || -L $destination ]]; then
                 conansnap_error "generated text template is not a regular file: $destination"
-                return 1
+                materialize_status=1
+                break
             fi
             if ! conansnap_materialize_file "$destination" "$text_format"; then
-                return 1
+                materialize_status=1
+                break
             fi
         done
+        CONANSNAP_RESOLUTION_PATH=$saved_resolution_path
+        if ! CDPATH= cd -P -- "$saved_directory"; then
+            conansnap_error "cannot restore working directory: $saved_directory"
+            return 1
+        fi
+        if [[ $materialize_status -ne 0 ]]; then
+            return 1
+        fi
     fi
     CONANSNAP_PREPARED_NODES["$node_id"]=1
 }

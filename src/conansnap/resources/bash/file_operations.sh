@@ -1086,7 +1086,8 @@ conansnap_file_shutil_chown() {
 
 conansnap_run_file_operation() {
     local operation_id=$1 api=$2 cwd=$3
-    shift 3
+    local resolution_path_set=$4 resolution_path=$5
+    shift 5
     CONANSNAP_FILE_ARGS=("$@")
     CONANSNAP_FILE_INDEX=0
     if ! conansnap_materialize_text "$cwd"; then
@@ -1099,6 +1100,18 @@ conansnap_run_file_operation() {
         CDPATH= cd -P -- "$CONANSNAP_ROOT"
         CONANSNAP_INTERNAL_ERROR=1
         return 1
+    fi
+    local saved_resolution_path=$CONANSNAP_RESOLUTION_PATH
+    if [[ $resolution_path_set == 1 ]]; then
+        if ! conansnap_materialize_text "$resolution_path"; then
+            CONANSNAP_RESOLUTION_PATH=$saved_resolution_path
+            CDPATH= cd -P -- "$CONANSNAP_ROOT"
+            CONANSNAP_INTERNAL_ERROR=1
+            return 1
+        fi
+        CONANSNAP_RESOLUTION_PATH=$CONANSNAP_VALUE
+    else
+        CONANSNAP_RESOLUTION_PATH=$CONANSNAP_SYSTEM_PATH
     fi
     local status=0
     local path content content_hex append mode exist_ok parents missing_ok
@@ -1354,6 +1367,7 @@ conansnap_run_file_operation() {
             status=1
             ;;
     esac
+    CONANSNAP_RESOLUTION_PATH=$saved_resolution_path
     if ! CDPATH= cd -P -- "$CONANSNAP_ROOT"; then
         conansnap_error "cannot restore snapshot working directory: $CONANSNAP_ROOT"
         CONANSNAP_INTERNAL_ERROR=1

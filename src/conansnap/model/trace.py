@@ -19,6 +19,7 @@ class CommandOperation:
     ignore_errors: bool
     quiet: bool
     return_code: int
+    explicit_environment: tuple[str, ...] = ()
 
     def to_record(self) -> dict[str, Any]:
         record = asdict(self)
@@ -42,6 +43,9 @@ class CommandOperation:
             ignore_errors=record["ignore_errors"],
             quiet=record["quiet"],
             return_code=record["return_code"],
+            explicit_environment=tuple(
+                str(name) for name in record.get("explicit_environment", ())
+            ),
         )
 
 

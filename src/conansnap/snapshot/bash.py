@@ -68,6 +68,10 @@ def _render_preparation(plan: ReplayPlan, preparation: ReplayPreparation) -> str
         shlex.quote(preparation.node_id),
         shlex.quote(preparation.source_root_id),
         shlex.quote(preparation.generators_root_id or ""),
+        _flag(preparation.template_path is not None),
+        shlex.quote(preparation.template_path or ""),
+        _flag(preparation.template_cwd is not None),
+        shlex.quote(preparation.template_cwd or ""),
     ]
     for generated_file in node.generated_text_files:
         if generated_file.format not in {"plain", "shell", "cmake", "json"}:
@@ -142,6 +146,8 @@ def _render_file_operation(operation: ReplayFileOperation) -> str:
         shlex.quote(operation.original_operation_id),
         shlex.quote(operation.api),
         shlex.quote(operation.cwd),
+        _flag(operation.resolution_path is not None),
+        shlex.quote(operation.resolution_path or ""),
     ]
     for spec in specs:
         _render_file_parameter(spec, parameters[spec.name], arguments)

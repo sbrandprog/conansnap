@@ -41,6 +41,7 @@ class ReplayFileOperation:
     api: str
     cwd: str
     parameters: dict[str, Any]
+    resolution_path: str | None = None
 
 
 ReplayOperation = ReplayCommand | ReplayFileOperation
@@ -77,6 +78,8 @@ class ReplayPreparation:
     node_id: str
     source_root_id: str
     generators_root_id: str | None
+    template_path: str | None = None
+    template_cwd: str | None = None
 
 
 @dataclass(frozen=True)

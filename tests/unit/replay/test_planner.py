@@ -2,6 +2,8 @@ import os
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+import pytest
+
 from conansnap.config.loader import load_config
 from conansnap.layout import ExportLayout
 from conansnap.model.capture import PhaseEvent, RawCapture
@@ -129,3 +131,73 @@ def test_replay_plan_preserves_shared_roots_and_raw_capture(
     )
     assert toolchain.read_text(encoding="utf-8") == original_toolchain
     assert [operation.command for operation in capture.operations] == original_commands
+
+
+def test_planner_filters_host_environment_and_applies_config_overrides(
+    export_data: dict[str, Any],
+    make_config_file: Any,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("HOST_SECRET", "same-host-value")
+    export_data["environment"] = {
+        "CONFIG_VALUE": "configured",
+        "CHANGED": "configured-change",
+        "PATH": "relative-bin",
+    }
+    loaded = load_config(make_config_file(export_data))
+    layout = ExportLayout.create(loaded, temp_root=tmp_path / "automatic")
+    project = tmp_path / "project"
+    project.mkdir()
+    node = NodeContext(
+        reference="main/1.0",
+        package_id="main-package-id",
+        context="host",
+        recipe_folder=str(project),
+        source_folder=str(project),
+        build_folder=str(project),
+        generators_folder=str(project),
+        package_folder=None,
+        consumer=True,
+    )
+    operation = make_operation(node, 1, "echo ok", layout)
+    operation = CommandOperation(
+        operation_id=operation.operation_id,
+        sequence=operation.sequence,
+        node=operation.node,
+        phase=operation.phase,
+        command=operation.command,
+        cwd=operation.cwd,
+        environment={
+            "HOST_SECRET": "same-host-value",
+            "CHANGED": "recorded",
+            "TOOL_VALUE": "kept",
+            "PATH": "/usr/bin",
+        },
+        shell=True,
+        scope="build",
+        ignore_errors=False,
+        quiet=False,
+        return_code=0,
+    )
+    frozen_source = layout.staging / "sources" / "main"
+    frozen_source.mkdir(parents=True)
+    capture = RawCapture(
+        staging_root=layout.staging,
+        operations=(operation,),
+        phase_events=(PhaseEvent("event-1", 1, node, "build"),),
+        sources={"main": frozen_source},
+        generated={},
+        graph_path=layout.staging / "metadata" / "graph.json",
+        build_order_path=layout.staging / "metadata" / "build-order.json",
+        lockfile_path=layout.staging / "metadata" / "conan.lock",
+    )
+
+    plan = build_replay_plan(loaded, capture, layout, UnixPlatform())
+
+    environment = plan.phases[0].operations[0].environment
+    assert "HOST_SECRET" not in environment
+    assert environment["TOOL_VALUE"] == "kept"
+    assert environment["CHANGED"] == "configured-change"
+    assert environment["CONFIG_VALUE"] == "configured"
+    assert environment["PATH"] == "relative-bin"

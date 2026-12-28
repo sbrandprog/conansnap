@@ -6,7 +6,7 @@ import pytest
 from conan.internal.util import runners
 
 from conansnap.model.graph import NodeContext
-from conansnap.tracing.patches.conanfile import wrap_conanfile_run
+from conansnap.tracing.patches.conanfile import _explicit_environment, wrap_conanfile_run
 from conansnap.tracing.recorder import TraceRecorder
 from conansnap.tracing.state import TraceState, clear_tracing, configure_tracing
 
@@ -86,3 +86,28 @@ def test_wrapper_records_return_code_when_original_raises(
         clear_tracing()
 
     assert records(tmp_path)[0]["return_code"] == 5
+
+
+def test_explicit_environment_follows_sourced_env_files_with_spaces(
+    tmp_path: Path,
+) -> None:
+    generators = tmp_path / "generators with space"
+    generators.mkdir()
+    (generators / "conanbuild.sh").write_text(
+        '. "env with space.sh"\n', encoding="utf-8"
+    )
+    (generators / "env with space.sh").write_text(
+        f'source "{generators}/nested".sh\nexport CC=clang\n',
+        encoding="utf-8",
+    )
+    (generators / "nested.sh").write_text(
+        "export CMAKE_GENERATOR=Ninja\n", encoding="utf-8"
+    )
+
+    class Recipe:
+        generators_folder = str(generators)
+
+    names = _explicit_environment(Recipe(), "conanbuild", "build")
+
+    assert "CC" in names
+    assert "CMAKE_GENERATOR" in names

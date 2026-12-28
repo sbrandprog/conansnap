@@ -37,7 +37,14 @@ from conansnap.relocation.text import (
     relocate_shell_text,
 )
 from conansnap.replay.artifacts import command_kind, validate_cpack_results
-from conansnap.replay.environment import replay_environment
+from conansnap.replay.environment import (
+    prepare_config_environment,
+    replay_environment,
+)
+from conansnap.replay.external_tools import (
+    ExternalToolExclusions,
+    build_external_tool_exclusions,
+)
 from conansnap.replay.file_operations import relocate_file_operation
 from conansnap.replay.install import (
     INSTALL_ROOT_ID,
@@ -284,6 +291,7 @@ def _relocate_generated(
     registry: RootRegistry,
     derived_root: Path,
     replay_node_ids: set[str],
+    exclusions: ExternalToolExclusions,
 ) -> dict[str, _RelocatedGenerated]:
     relocated: dict[str, _RelocatedGenerated] = {}
     encoding = locale.getpreferredencoding(False)
@@ -308,12 +316,18 @@ def _relocate_generated(
             try:
                 text = data.decode(encoding)
             except UnicodeDecodeError:
+                exclusions.ensure_clean_bytes(
+                    data, f"generated template {path} for node {node_id}"
+                )
                 if _binary_contains_registered_root(data, encoding, registry):
                     raise ExportError(
                         f"Binary generated template contains a registered path: {path}"
                     ) from None
                 continue
             if "\0" in text:
+                exclusions.ensure_clean_bytes(
+                    data, f"generated template {path} for node {node_id}"
+                )
                 if _binary_contains_registered_root(data, encoding, registry):
                     raise ExportError(
                         f"Binary generated template contains a registered path: {path}"
@@ -321,8 +335,17 @@ def _relocate_generated(
                 continue
             text_format = _generated_format(path, text)
             try:
+                rewritten = exclusions.rewrite_generated_text(
+                    text,
+                    text_format,
+                    f"generated template {path} for node {node_id}",
+                )
                 transformed = _relocate_generated_text(
-                    text, text_format, registry, node_id
+                    rewritten, text_format, registry, node_id
+                )
+                exclusions.ensure_clean_text(
+                    transformed,
+                    f"generated template {path} for node {node_id}",
                 )
             except ExportError as exc:
                 raise ExportError(
@@ -349,7 +372,7 @@ def _install_build_roots(
     for operation in capture.operations:
         if isinstance(operation, FileOperation):
             continue
-        if not operation.node.consumer or kinds[operation.operation_id] != "install":
+        if not operation.node.consumer or kinds.get(operation.operation_id) != "install":
             continue
         build_root = cmake_build_root(operation, "install")
         located = registry.relocate_with_root(
@@ -370,13 +393,23 @@ def _relocate_command(
     registry: RootRegistry,
     platform: PlatformAdapter,
     install_roots: set[str],
+    exclusions: ExternalToolExclusions,
+    config_environment: dict[str, str],
+    host_environment: dict[str, str],
 ) -> ReplayCommand:
     node_id = operation.node.stable_id
+    context = f"operation {operation.operation_id} of node {operation.node.reference}"
+    rewritten_command = exclusions.rewrite_command(
+        operation.command,
+        shell=operation.shell,
+        context=context,
+        cwd=operation.cwd,
+    )
     if operation.shell:
-        command = relocate_shell_text(operation.command, registry, node_id)
+        command = relocate_shell_text(rewritten_command, registry, node_id)
     else:
         command = registry.relocate_path(
-            Path(operation.command), preferred_node_id=node_id
+            Path(rewritten_command), preferred_node_id=node_id
         )
     if operation.shell and operation.node.consumer and kind == "configure":
         build_root = cmake_build_root(operation, kind)
@@ -387,12 +420,20 @@ def _relocate_command(
             command = append_install_prefix(command)
     if operation.shell and operation.node.consumer and kind == "install":
         command = relocate_install_prefix(command)
-    return ReplayCommand(
+    cwd_value = exclusions.check_cwd(operation.cwd, context)
+    replay = ReplayCommand(
         original_operation_id=operation.operation_id,
         command=command,
-        cwd=registry.relocate_path(Path(operation.cwd), preferred_node_id=node_id),
+        cwd=registry.relocate_path(Path(cwd_value), preferred_node_id=node_id),
         environment=replay_environment(
-            operation.environment, registry, platform, node_id
+            operation.environment,
+            registry,
+            platform,
+            node_id,
+            config_environment=config_environment,
+            exclusions=exclusions,
+            host_environment=host_environment,
+            explicit_environment=operation.explicit_environment,
         ),
         shell=operation.shell,
         scope=operation.scope,
@@ -402,6 +443,8 @@ def _relocate_command(
         cpack=kind == "cpack",
         install=kind == "install",
     )
+    exclusions.ensure_clean_operation(replay, context)
+    return replay
 
 
 def _artifact_plan(
@@ -422,13 +465,23 @@ def build_replay_plan(
 ) -> ReplayPlan:
     validate_cpack_results(capture)
     merged_nodes = _merge_nodes(capture)
-    replay_node_ids = {
-        operation.node.stable_id
+    exclusions = build_external_tool_exclusions(
+        list(loaded.config.external_tools.exclude),
+        merged_nodes,
+        capture.package_aliases,
+        platform,
+    )
+    active_operations = [
+        operation
         for operation in capture.operations
-        if operation.phase in {"build", "package"}
-    }
+        if operation.node.stable_id not in exclusions.excluded_node_ids
+        and operation.phase in {"build", "package"}
+    ]
+    replay_node_ids = {operation.node.stable_id for operation in active_operations}
     nodes = {node_id: node for node_id, node in merged_nodes.items() if node_id in replay_node_ids}
     for operation in capture.operations:
+        if operation.node.stable_id in exclusions.excluded_node_ids:
+            continue
         if operation.node.stable_id not in nodes:
             raise ExportError(
                 f"Operation {operation.operation_id} has no corresponding replay phase "
@@ -437,21 +490,32 @@ def build_replay_plan(
     registry, snapshot_mappings, external_mappings, node_root_ids = _register_roots(
         loaded, layout, platform, nodes, capture.package_aliases
     )
+    host_environment = dict(os.environ)
+    config_environment = prepare_config_environment(
+        loaded.config.environment,
+        registry,
+        exclusions,
+    )
     derived_root = layout.staging / "replay"
     try:
         derived_root.mkdir(parents=True, exist_ok=False)
     except OSError as exc:
         raise ExportError(f"Failed to create replay staging {derived_root}: {exc}") from exc
-    generated = _relocate_generated(capture, registry, derived_root, replay_node_ids)
+    generated = _relocate_generated(
+        capture, registry, derived_root, replay_node_ids, exclusions
+    )
 
     kinds = {
         operation.operation_id: command_kind(operation)
-        for operation in capture.operations
+        for operation in active_operations
         if isinstance(operation, CommandOperation)
     }
     install_roots = _install_build_roots(capture, registry, kinds)
     replay_operations: dict[str, ReplayCommand | ReplayFileOperation] = {}
-    for operation in capture.operations:
+    for operation in active_operations:
+        context = (
+            f"operation {operation.operation_id} of node {operation.node.reference}"
+        )
         if isinstance(operation, CommandOperation):
             replay_operations[operation.operation_id] = _relocate_command(
                 operation,
@@ -459,10 +523,57 @@ def build_replay_plan(
                 registry,
                 platform,
                 install_roots,
+                exclusions,
+                config_environment,
+                host_environment,
             )
         else:
-            replay_operations[operation.operation_id] = relocate_file_operation(
-                operation, registry
+            exclusions.check_cwd(operation.cwd, context)
+            rewritten_operation = exclusions.rewrite_file_operation(operation, context)
+            replay_file = relocate_file_operation(rewritten_operation, registry)
+            exclusions.ensure_clean_operation(replay_file, context)
+            replay_operations[operation.operation_id] = replay_file
+
+    default_node_paths: dict[str, str] = {}
+    for node_id in replay_node_ids:
+        default_node_paths[node_id] = replay_environment(
+            {},
+            registry,
+            platform,
+            node_id,
+            config_environment=config_environment,
+            exclusions=exclusions,
+            host_environment=host_environment,
+        )["PATH"]
+    template_paths: dict[str, str] = {}
+    template_cwds: dict[str, str] = {}
+    for node_id in replay_node_ids:
+        node_operations = [
+            operation
+            for operation in active_operations
+            if operation.node.stable_id == node_id
+        ]
+        if not node_operations:
+            continue
+        first_replay = replay_operations[node_operations[0].operation_id]
+        template_cwds[node_id] = first_replay.cwd
+        if isinstance(first_replay, ReplayCommand):
+            template_paths[node_id] = first_replay.environment.get(
+                "PATH",
+                os.pathsep.join(path.as_posix() for path in platform.system_path()),
+            )
+        else:
+            template_paths[node_id] = default_node_paths[node_id]
+    for operation_id, replay_operation in list(replay_operations.items()):
+        if isinstance(replay_operation, ReplayFileOperation):
+            node_id = next(
+                operation.node.stable_id
+                for operation in active_operations
+                if operation.operation_id == operation_id
+            )
+            replay_operations[operation_id] = replace(
+                replay_operation,
+                resolution_path=default_node_paths[node_id],
             )
 
     replay_nodes: dict[str, ReplayNode] = {}
@@ -477,7 +588,7 @@ def build_replay_plan(
             continue
         phase_operations = tuple(
             replay_operations[operation.operation_id]
-            for operation in capture.operations
+            for operation in active_operations
             if operation.node.stable_id == node_id and operation.phase == event.phase
         )
         if not phase_operations:
@@ -505,7 +616,13 @@ def build_replay_plan(
                 root_ids=root_ids,
             )
             replay_preparations.append(
-                ReplayPreparation(node_id, source_root_id, generators_root_id)
+                ReplayPreparation(
+                    node_id,
+                    source_root_id,
+                    generators_root_id,
+                    template_paths.get(node_id),
+                    template_cwds.get(node_id),
+                )
             )
         replay_phases.append(ReplayPhase(node_id, event.phase, phase_operations))
 
