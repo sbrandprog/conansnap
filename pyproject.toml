@@ -1,6 +1,6 @@
 [project]
 name = "conansnap"
-version = "0.1.2"
+version = "0.2.0"
 description = "Export Conan 2 projects into self-contained source snapshots"
 readme = "README.md"
 requires-python = "==3.12.*"
