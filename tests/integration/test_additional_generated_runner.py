@@ -30,8 +30,7 @@ def test_additional_generated_materializes_in_roots_before_operation_and_resets(
     generators = tmp_path / "generators"
     generators.mkdir()
     export_data["project"] = {
-        "recipe": "./project/conanfile.py",
-        "source_root": "./project",
+        "root": "./project",
     }
     export_data["generated_capture"] = [
         {"glob": "**/*.capture", "required": False}
@@ -111,7 +110,6 @@ def test_additional_generated_materializes_in_roots_before_operation_and_resets(
         sources={"main": frozen},
         generated={},
         graph_path=layout.staging / "metadata" / "graph.json",
-        build_order_path=layout.staging / "metadata" / "build-order.json",
         lockfile_path=layout.staging / "metadata" / "conan.lock",
         additional_generated=templates,
     )

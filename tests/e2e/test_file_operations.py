@@ -23,8 +23,7 @@ def test_full_export_of_project_with_file_operations(
     shutil.copytree(fixture_root / "conan_config", tmp_path / "conan-config")
     (tmp_path / "conan.lock").write_text('{"version": "0.5"}\n', encoding="utf-8")
     export_data["project"] = {
-        "recipe": "./project with operations/conanfile.py",
-        "source_root": "./project with operations",
+        "root": "./project with operations",
     }
     export_data["output"] = "./snapshot output"
     export_data["conan_home"] = {

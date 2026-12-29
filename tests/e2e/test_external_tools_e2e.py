@@ -99,7 +99,7 @@ class MainRecipe(ConanFile):
     output = tmp_path / "snapshot"
     data: dict[str, Any] = {
         "version": 1,
-        "project": {"recipe": str(main / "conanfile.py"), "source_root": str(main)},
+        "project": {"root": str(main)},
         "output": str(output),
         "conan": {
             "lockfile": str(lockfile),

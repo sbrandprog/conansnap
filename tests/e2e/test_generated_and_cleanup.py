@@ -49,8 +49,7 @@ class CaptureMain(ConanFile):
     shutil.copytree(fixture_root / "conan_config", tmp_path / "conan-config")
     (tmp_path / "conan.lock").write_text('{"version": "0.5"}\n', encoding="utf-8")
     export_data["project"] = {
-        "recipe": "./project/conanfile.py",
-        "source_root": "./project",
+        "root": "./project",
     }
     export_data["output"] = "./snapshot"
     export_data["conan_home"] = {
@@ -125,8 +124,7 @@ class CaptureLayout(ConanFile):
     shutil.copytree(fixture_root / "conan_config", tmp_path / "conan-config")
     (tmp_path / "conan.lock").write_text('{"version": "0.5"}\n', encoding="utf-8")
     export_data["project"] = {
-        "recipe": "./project/conanfile.py",
-        "source_root": "./project",
+        "root": "./project",
     }
     export_data["output"] = "./snapshot"
     export_data["conan_home"] = {

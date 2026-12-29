@@ -37,11 +37,6 @@ def _validate_no_overlap(
             )
 
 
-def _recipe_directory(loaded: LoadedConfig) -> Path:
-    recipe = Path(loaded.config.project.recipe)
-    return recipe if recipe.is_dir() else recipe.parent
-
-
 def _protected_paths(
     loaded: LoadedConfig,
     layout: ExportLayout,
@@ -49,8 +44,7 @@ def _protected_paths(
 ) -> list[Path]:
     config = loaded.config
     paths = [
-        _recipe_directory(loaded),
-        Path(config.project.source_root or _recipe_directory(loaded)),
+        Path(config.project.root),
         loaded.path,
         layout.conan_home,
         user_home,
@@ -83,8 +77,7 @@ def _validate_debug_paths(
     canonical: dict[Path, Path],
 ) -> None:
     sensitive = {
-        _recipe_directory(loaded),
-        Path(loaded.config.project.source_root or _recipe_directory(loaded)),
+        Path(loaded.config.project.root),
         layout.conan_home,
         user_home,
         layout.staging,
@@ -111,8 +104,7 @@ def _validate_verify_paths(
     verify_root = canonical[layout.verify_root]
     sensitive = (
         layout.output,
-        _recipe_directory(loaded),
-        Path(loaded.config.project.source_root or _recipe_directory(loaded)),
+        Path(loaded.config.project.root),
         layout.conan_home,
         user_home,
         layout.staging,

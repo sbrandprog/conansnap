@@ -94,8 +94,7 @@ class ConcurrentRecipe(ConanFile):
         data: dict[str, Any] = {
             "version": 1,
             "project": {
-                "recipe": str(project / "conanfile.py"),
-                "source_root": str(project),
+                "root": str(project),
             },
             "output": str(output),
             "conan": {

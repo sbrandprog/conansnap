@@ -18,7 +18,8 @@ def test_load_config_applies_defaults_and_returns_effective_config(
 
     assert loaded.path == tmp_path / "conansnap.yaml"
     assert config.version == 1
-    assert config.project.source_root == str(tmp_path)
+    assert config.project.root == str(tmp_path)
+    assert config.project.recipe == str(tmp_path / "conanfile.py")
     assert config.conan.profiles.build == "default"
     assert config.conan.options.host == {}
     assert config.conan.options.build == {}
@@ -48,7 +49,7 @@ def test_cleanup_defaults(config_data: dict[str, Any], make_config_file: Any) ->
     "path",
     [
         ("version",),
-        ("project", "recipe"),
+        ("project", "root"),
         ("output",),
         ("conan", "lockfile"),
         ("conan", "profiles", "host"),

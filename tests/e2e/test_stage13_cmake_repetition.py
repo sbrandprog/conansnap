@@ -78,8 +78,7 @@ def test_stage13_repeated_cmake_calls_and_preconfigure_generated_capture(
     shutil.copytree(fixture_root / "conan_config", tmp_path / "conan-config")
     (tmp_path / "conan.lock").write_text('{"version": "0.5"}\n', encoding="utf-8")
     export_data["project"] = {
-        "recipe": "./cmake repetition project/conanfile.py",
-        "source_root": "./cmake repetition project",
+        "root": "./cmake repetition project",
     }
     export_data["output"] = "./snapshot output"
     export_data["conan_home"] = {

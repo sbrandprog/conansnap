@@ -165,8 +165,7 @@ def installed_export(
     config = {
         "version": 1,
         "project": {
-            "recipe": "./project with spaces/conanfile.py",
-            "source_root": "./project with spaces",
+            "root": "./project with spaces",
         },
         "output": "../published snapshots/snapshot release",
         "conan": {
@@ -358,8 +357,7 @@ def test_relative_config_and_export_error_exit_code_in_subprocess(
     config = {
         "version": 1,
         "project": {
-            "recipe": "../broken project/conanfile.py",
-            "source_root": "../broken project",
+            "root": "../broken project",
         },
         "output": "../unused snapshot",
         "conan": {

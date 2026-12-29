@@ -21,7 +21,7 @@ from conansnap.model.replay import (
 def config_data() -> dict[str, Any]:
     return {
         "version": 1,
-        "project": {"recipe": "./conanfile.py"},
+        "project": {"root": "."},
         "output": "./snapshot",
         "conan": {
             "lockfile": "./conan.lock",
@@ -35,8 +35,7 @@ def config_data() -> dict[str, Any]:
 @pytest.fixture
 def export_data(config_data: dict[str, Any]) -> dict[str, Any]:
     config_data["project"] = {
-        "recipe": "./project/conanfile.py",
-        "source_root": "./project",
+        "root": "./project",
     }
     config_data["output"] = "./output/snapshot"
     return config_data

@@ -96,12 +96,11 @@ def test_staging_is_protected_from_output(
         validate_preflight(loaded, layout, UnixPlatform(), user_home=tmp_path / "user-home")
 
 
-def test_debug_directory_cannot_overlap_source_root(
+def test_debug_directory_cannot_overlap_main_project_root(
     export_data: dict[str, Any], make_config_file: Any, tmp_path: Path
 ) -> None:
     export_data["project"] = {
-        "recipe": "./output/snapshot.conansnap-debug/conanfile.py",
-        "source_root": "./output/snapshot.conansnap-debug",
+        "root": "./output/snapshot.conansnap-debug",
     }
     export_data["debug"] = {"enabled": True}
     loaded = load_config(make_config_file(export_data))
@@ -111,12 +110,12 @@ def test_debug_directory_cannot_overlap_source_root(
         validate_preflight(loaded, layout, UnixPlatform(), user_home=tmp_path / "user-home")
 
 
-def test_verification_root_cannot_be_inside_source_root(
+def test_verification_root_cannot_be_inside_main_project_root(
     export_data: dict[str, Any], make_config_file: Any, tmp_path: Path
 ) -> None:
     loaded = load_config(make_config_file(export_data))
     layout = make_layout(loaded, tmp_path)
-    layout = replace(layout, verify_root=Path(str(loaded.config.project.source_root)) / "verify")
+    layout = replace(layout, verify_root=Path(str(loaded.config.project.root)) / "verify")
 
     with pytest.raises(PreflightError, match="Verification root"):
         validate_preflight(loaded, layout, UnixPlatform(), user_home=tmp_path / "user-home")

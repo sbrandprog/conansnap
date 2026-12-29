@@ -3,9 +3,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
 
-from conansnap.conan.commands import ConanCommandRunner
 from conansnap.config.models import ConansnapConfig
-from conansnap.diagnostics.actions import log_event
 from conansnap.errors import ExportError
 from conansnap.layout import ExportLayout
 from conansnap.model.capture import RawCapture
@@ -55,7 +53,6 @@ class ConanInvocation:
 @dataclass(frozen=True)
 class MetadataPaths:
     graph: Path
-    build_order: Path
     lockfile: Path
 
     @classmethod
@@ -63,49 +60,8 @@ class MetadataPaths:
         root = layout.staging / "metadata"
         return cls(
             graph=root / "graph.json",
-            build_order=root / "build-order.json",
             lockfile=root / "conan.lock",
         )
-
-
-def capture_metadata(
-    invocation: ConanInvocation,
-    runner: ConanCommandRunner,
-    home: Path,
-    paths: MetadataPaths,
-) -> None:
-    paths.graph.parent.mkdir(parents=True, exist_ok=True)
-    common = invocation.arguments()
-    log_event(
-        "METADATA",
-        f"Collecting Conan graph metadata into {paths.graph}",
-    )
-    runner.run(
-        [
-            "graph",
-            "info",
-            *common,
-            "--format=json",
-            "--out-file",
-            str(paths.graph),
-        ],
-        home,
-    )
-    log_event(
-        "METADATA",
-        f"Collecting Conan build-order metadata into {paths.build_order}",
-    )
-    runner.run(
-        [
-            "graph",
-            "build-order",
-            *common,
-            "--format=json",
-            "--out-file",
-            str(paths.build_order),
-        ],
-        home,
-    )
 
 
 def _consumer_node(graph_path: Path) -> dict[str, Any]:
@@ -122,19 +78,22 @@ def _consumer_node(graph_path: Path) -> dict[str, Any]:
 
 def verify_main_source_root(
     graph_path: Path,
-    configured_source_root: Path,
+    main_project_root: Path,
     platform: PlatformAdapter,
 ) -> None:
     node = _consumer_node(graph_path)
     source_folder = node.get("source_folder")
     if source_folder is None:
         return
-    expected = platform.canonical_path(configured_source_root)
+    canonical_main_project_root = platform.canonical_path(main_project_root)
     actual = platform.canonical_path(Path(source_folder))
-    if actual != expected:
+    try:
+        actual.relative_to(canonical_main_project_root)
+    except ValueError as exc:
         raise ExportError(
-            f"Main project source root mismatch: configured {expected}, actual {actual}"
-        )
+            f"Main project source root {actual} is outside project root "
+            f"{canonical_main_project_root}"
+        ) from exc
 
 
 @dataclass(frozen=True)
@@ -142,6 +101,7 @@ class GraphNode:
     node_id: str
     key: NodeKey
     recipe: str
+    binary: str | None
     dependency_ids: tuple[str, ...]
     skipped_dependency_ids: frozenset[str]
     source_folder: str | None
@@ -149,6 +109,14 @@ class GraphNode:
     generators_folder: str | None
     package_folder: str | None
     consumer: bool
+
+    @property
+    def requires_steps(self) -> bool:
+        return self.binary is not None and self.binary.lower() in {
+            "build",
+            "editablebuild",
+            "missing",
+        }
 
 
 @dataclass(frozen=True)
@@ -161,21 +129,6 @@ class GraphMetadata:
         return tuple(
             node_id for node_id in node.dependency_ids if node_id in self.nodes_by_id
         )
-
-
-@dataclass(frozen=True)
-class BuildOrderPackage:
-    key: NodeKey
-    binary: str
-
-    @property
-    def requires_steps(self) -> bool:
-        return self.binary.lower() in {"build", "editablebuild", "missing"}
-
-
-@dataclass(frozen=True)
-class BuildOrderMetadata:
-    packages: tuple[BuildOrderPackage, ...]
 
 
 def _read_json(path: Path, description: str) -> dict[str, Any]:
@@ -221,6 +174,8 @@ def parse_graph_metadata(graph_path: Path) -> GraphMetadata:
             raise ExportError(f"Invalid Conan graph node {raw_id} in {graph_path}")
         node_id = str(raw_node.get("id", raw_id))
         recipe = str(raw_node.get("recipe", ""))
+        raw_binary = raw_node.get("binary")
+        binary = str(raw_binary) if raw_binary is not None else None
         reference = raw_node.get("ref")
         if not isinstance(reference, str):
             reference = ""
@@ -244,6 +199,7 @@ def parse_graph_metadata(graph_path: Path) -> GraphMetadata:
             node_id=node_id,
             key=NodeKey(reference, package_id, context),
             recipe=recipe,
+            binary=binary,
             dependency_ids=dependency_ids,
             skipped_dependency_ids=frozenset(skipped_dependency_ids),
             source_folder=_optional_folder(raw_node.get("source_folder")),
@@ -272,53 +228,6 @@ def parse_graph_metadata(graph_path: Path) -> GraphMetadata:
     )
 
 
-def _iter_build_order_packages(value: Any) -> list[dict[str, Any]]:
-    result: list[dict[str, Any]] = []
-    if isinstance(value, list):
-        for item in value:
-            if isinstance(item, dict):
-                result.append(item)
-            elif isinstance(item, list):
-                result.extend(_iter_build_order_packages(item))
-    return result
-
-
-def parse_build_order_metadata(build_order_path: Path) -> BuildOrderMetadata:
-    document = _read_json(build_order_path, "Conan build-order metadata")
-    order = document.get("order", [])
-    if not isinstance(order, list):
-        raise ExportError(f"Invalid Conan build-order metadata {build_order_path}")
-    packages: list[BuildOrderPackage] = []
-    for group in order:
-        if not isinstance(group, list):
-            raise ExportError(f"Invalid Conan build-order group in {build_order_path}")
-        for entry in group:
-            if not isinstance(entry, dict):
-                raise ExportError(f"Invalid Conan build-order entry in {build_order_path}")
-            reference = entry.get("ref")
-            if not isinstance(reference, str) or not reference:
-                raise ExportError(
-                    f"Invalid Conan build-order entry reference in {build_order_path}"
-                )
-            for package in _iter_build_order_packages(entry.get("packages", [])):
-                raw_package_id = package.get("package_id")
-                package_id = str(raw_package_id) if raw_package_id is not None else None
-                context_value = package.get("context")
-                context = str(context_value) if context_value is not None else ""
-                binary_value = package.get("binary")
-                if not isinstance(binary_value, str):
-                    raise ExportError(
-                        f"Invalid Conan build-order binary field in {build_order_path}"
-                    )
-                packages.append(
-                    BuildOrderPackage(
-                        key=NodeKey(reference, package_id, context),
-                        binary=binary_value,
-                    )
-                )
-    return BuildOrderMetadata(packages=tuple(packages))
-
-
 def _reachable_node_ids(graph: GraphMetadata) -> set[str]:
     if graph.consumer is None:
         return set()
@@ -345,7 +254,6 @@ def _reachable_node_ids(graph: GraphMetadata) -> set[str]:
 
 def validate_capture_graph(
     graph: GraphMetadata,
-    build_order: BuildOrderMetadata,
     capture: RawCapture,
 ) -> None:
     captured_nodes: dict[NodeKey, Any] = {}
@@ -363,26 +271,27 @@ def validate_capture_graph(
                 f"{node.reference} ({node.context}, package {node.package_id})"
             )
 
-    for package in build_order.packages:
-        if not package.requires_steps:
+    for graph_node in graph.nodes_by_id.values():
+        if graph_node.consumer or graph_node.recipe == "Platform":
             continue
-        if package.key not in captured_nodes:
+        if not graph_node.requires_steps:
+            continue
+        if graph_node.key not in captured_nodes:
             raise ExportError(
-                f"Conan build-order requires a node that was not captured: "
-                f"{package.key.reference} ({package.key.context}, "
-                f"package {package.key.package_id})"
+                f"Conan graph requires a node that was not captured: "
+                f"{graph_node.key.reference} ({graph_node.key.context}, "
+                f"package {graph_node.key.package_id})"
             )
 
-    skipped_keys = {
-        package.key for package in build_order.packages if not package.requires_steps
-    }
     for node_id in _reachable_node_ids(graph):
         dependency_node = graph.nodes_by_id.get(node_id)
         if dependency_node is None or dependency_node.consumer:
             continue
         if dependency_node.recipe == "Platform":
             continue
-        if dependency_node.key in captured_nodes or dependency_node.key in skipped_keys:
+        if dependency_node.key in captured_nodes:
+            continue
+        if dependency_node.binary is not None and not dependency_node.requires_steps:
             continue
         if any(
             captured.reference == dependency_node.key.reference

@@ -3,6 +3,7 @@ import re
 from pathlib import Path
 
 from conansnap.config.models import ConansnapConfig, ConfigInstallSource
+from conansnap.errors import ConfigError
 
 _REMOTE_GIT_SOURCE = re.compile(r"^[^/\\]+@[^/\\]+:")
 
@@ -31,13 +32,34 @@ def is_profile_path(value: str) -> bool:
 def resolve_config_paths(config: ConansnapConfig, config_dir: Path) -> ConansnapConfig:
     resolved = config.model_copy(deep=True)
 
-    resolved.project.recipe = str(absolute_path(resolved.project.recipe, config_dir))
-    recipe_path = Path(resolved.project.recipe)
-    if resolved.project.source_root is None:
-        source_root = recipe_path if recipe_path.is_dir() else recipe_path.parent
-        resolved.project.source_root = str(source_root)
-    else:
-        resolved.project.source_root = str(absolute_path(resolved.project.source_root, config_dir))
+    main_project_root = absolute_path(resolved.project.root, config_dir)
+    recipe_path = absolute_path(resolved.project.recipe, main_project_root)
+    try:
+        canonical_root = main_project_root.resolve(strict=False)
+        canonical_recipe = recipe_path.resolve(strict=False)
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise ConfigError(
+            f"Failed to canonicalize main project paths: root={main_project_root}, "
+            f"recipe={recipe_path}: {exc}"
+        ) from exc
+    try:
+        canonical_recipe.relative_to(canonical_root)
+    except ValueError as exc:
+        raise ConfigError(
+            f"Project recipe path {recipe_path} is outside project root {main_project_root}"
+        ) from exc
+    if canonical_recipe == canonical_root:
+        raise ConfigError(
+            f"Project recipe path {recipe_path} must point to a file inside project root "
+            f"{main_project_root}"
+        )
+    if recipe_path.is_dir():
+        raise ConfigError(
+            f"Project recipe path {recipe_path} must point to a recipe file, not a directory"
+        )
+    resolved.project = resolved.project.model_copy(
+        update={"root": str(main_project_root), "recipe": str(recipe_path)}
+    )
 
     resolved.output = str(absolute_path(resolved.output, config_dir))
     resolved.conan.lockfile = str(absolute_path(resolved.conan.lockfile, config_dir))

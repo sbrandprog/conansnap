@@ -48,8 +48,7 @@ def test_full_export_with_dependency_chain(
     )
 
     export_data["project"] = {
-        "recipe": "./dependency project/main/conanfile.py",
-        "source_root": "./dependency project/main",
+        "root": "./dependency project/main",
     }
     export_data["output"] = "./snapshot output"
     export_data["conan"] = {

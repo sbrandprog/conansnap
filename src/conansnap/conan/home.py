@@ -257,7 +257,7 @@ class ConanHomeSession:
                 self._forget_temporary_path(path)
         if self.build_results_pending:
             try:
-                self.runner.run(["cache", "clean", "--source", "--build", "--temp"], self.path)
+                self.runner.run(["cache", "clean", "--build", "--temp"], self.path)
             except BaseException as exc:
                 failures.append(f"Conan build results: {_error_text(exc)}")
             else:

@@ -61,7 +61,6 @@ def test_nonzero_main_cpack_result_is_export_error(
         sources={},
         generated={},
         graph_path=tmp_path / "graph.json",
-        build_order_path=tmp_path / "order.json",
         lockfile_path=tmp_path / "conan.lock",
     )
 

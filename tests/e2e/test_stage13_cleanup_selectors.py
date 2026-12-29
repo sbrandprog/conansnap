@@ -46,8 +46,7 @@ def test_stage13_cleanup_rules_allowlist_and_overrides_are_tree_scoped(
         home,
     )
     export_data["project"] = {
-        "recipe": "./cleanup project/main/conanfile.py",
-        "source_root": "./cleanup project/main",
+        "root": "./cleanup project/main",
     }
     export_data["output"] = "./snapshot output"
     export_data["conan"] = {

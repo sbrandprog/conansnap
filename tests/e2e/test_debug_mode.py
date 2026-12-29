@@ -59,8 +59,7 @@ class DebugRecipe(ConanFile):
     if not lockfile.exists():
         lockfile.write_text('{"version": "0.5"}\n', encoding="utf-8")
     export_data["project"] = {
-        "recipe": f"./project-{output_name}/conanfile.py",
-        "source_root": f"./project-{output_name}",
+        "root": f"./project-{output_name}",
     }
     export_data["output"] = f"./{output_name}"
     export_data["conan_home"] = {
@@ -124,7 +123,8 @@ def test_debug_bundle_logs_workflow_and_does_not_change_snapshot(
         "Effective configuration:",
         "Runtime versions:",
         "Export started",
-        "Collecting Conan graph metadata",
+        "Captured graph and lockfile from conan build",
+        "Captured actual build order from conan build",
         "Starting conan-build",
         "Finished conan-build",
         "Entering phase generate",

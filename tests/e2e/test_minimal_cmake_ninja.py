@@ -68,8 +68,7 @@ def test_cmake_cpack_snapshot_relocates_and_runs_twice_without_conan(
     shutil.copytree(fixture_root / "conan_config", tmp_path / "conan-config")
     (tmp_path / "conan.lock").write_text('{"version": "0.5"}\n', encoding="utf-8")
     export_data["project"] = {
-        "recipe": "./project with spaces/conanfile.py",
-        "source_root": "./project with spaces",
+        "root": "./project with spaces",
     }
     export_data["conan_home"] = {
         "path": "./isolated-home",
@@ -173,8 +172,7 @@ def prepare_cli_project(
     shutil.copytree(fixture_root / "conan_config", tmp_path / "conan-config")
     (tmp_path / "conan.lock").write_text('{"version": "0.5"}\n', encoding="utf-8")
     export_data["project"] = {
-        "recipe": "./project with spaces/conanfile.py",
-        "source_root": "./project with spaces",
+        "root": "./project with spaces",
     }
     export_data["output"] = "./snapshot output"
     export_data["conan_home"] = {

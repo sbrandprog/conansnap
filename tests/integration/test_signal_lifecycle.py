@@ -73,8 +73,7 @@ class SignalRecipe(ConanFile):
             {
                 "version": 1,
                 "project": {
-                    "recipe": str(project / "conanfile.py"),
-                    "source_root": str(project),
+                    "root": str(project),
                 },
                 "output": str(output),
                 "conan": {
@@ -172,8 +171,7 @@ def test_sigterm_during_verification_cleans_verify_root(
             {
                 "version": 1,
                 "project": {
-                    "recipe": str(recipe),
-                    "source_root": str(project),
+                    "root": str(project),
                 },
                 "output": str(output),
                 "conan": {

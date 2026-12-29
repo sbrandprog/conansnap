@@ -41,7 +41,7 @@ def test_output_is_reset_and_partial_result_is_preserved_after_error(
 def test_preflight_error_preserves_existing_output(
     export_data: dict[str, Any], make_config_file: Any, tmp_path: Path
 ) -> None:
-    export_data["project"]["source_root"] = "./output"
+    export_data["project"]["root"] = "./output"
     loaded, layout = make_context(export_data, make_config_file, tmp_path)
     layout.output.mkdir(parents=True)
     original = layout.output / "valuable-file"

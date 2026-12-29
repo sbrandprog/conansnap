@@ -5,8 +5,6 @@ from conansnap.conan.home import ConanHomeSession
 from conansnap.conan.metadata import (
     ConanInvocation,
     MetadataPaths,
-    capture_metadata,
-    parse_build_order_metadata,
     parse_graph_metadata,
     validate_capture_graph,
     verify_main_source_root,
@@ -45,24 +43,20 @@ def capture_project(
     )
     invocation = ConanInvocation.from_config(loaded.config)
     metadata_paths = MetadataPaths.from_layout(layout)
+    main_project_root = Path(loaded.config.project.root)
     log_event(
         "METADATA",
         f"Capture metadata paths: graph={metadata_paths.graph} "
-        f"build_order={metadata_paths.build_order} "
         f"lockfile={metadata_paths.lockfile}",
-    )
-    capture_metadata(invocation, home.runner, home.path, metadata_paths)
-    configured_source_root = Path(loaded.config.project.source_root or loaded.config.project.recipe)
-    verify_main_source_root(metadata_paths.graph, configured_source_root, platform)
-    log_event(
-        "CAPTURE",
-        f"Verified main source root {configured_source_root} against graph metadata",
     )
 
     home.install_tracing_hook()
     arguments = [
         "build",
         *invocation.arguments(),
+        "--format=json",
+        "--out-file",
+        str(metadata_paths.graph),
         "--lockfile-out",
         str(metadata_paths.lockfile),
     ]
@@ -76,19 +70,38 @@ def capture_project(
         arguments,
         home.path,
         layout.staging,
-        configured_source_root,
+        main_project_root,
     )
-    for path in (metadata_paths.graph, metadata_paths.build_order, metadata_paths.lockfile):
+    for path in (metadata_paths.graph, metadata_paths.lockfile):
         if not path.is_file():
             raise ExportError(f"Expected capture metadata was not created: {path}")
-        log_event("METADATA", f"Captured metadata file: {path}")
+    log_event(
+        "METADATA",
+        f"Captured graph and lockfile from conan build: "
+        f"graph={metadata_paths.graph} lockfile={metadata_paths.lockfile}",
+    )
     capture = RawCapture.load(layout.staging)
+    actual_order = [
+        f"{event.node.reference} (context={event.node.context}, "
+        f"package_id={event.node.package_id}):{event.phase}"
+        for event in capture.phase_events
+        if event.phase in {"build", "package"}
+    ]
+    log_event(
+        "CAPTURE",
+        f"Captured actual build order from conan build: {actual_order}",
+    )
     log_event(
         "CAPTURE",
         f"Loaded raw capture: operations={len(capture.operations)} "
         f"events={len(capture.phase_events)} sources={len(capture.sources)} "
         f"generated={len(capture.generated)} "
         f"additional_generated={len(capture.additional_generated)}",
+    )
+    verify_main_source_root(metadata_paths.graph, main_project_root, platform)
+    log_event(
+        "CAPTURE",
+        f"Verified main source root within project root {main_project_root}",
     )
     graph = parse_graph_metadata(metadata_paths.graph)
     for graph_node in graph.nodes_by_id.values():
@@ -99,11 +112,9 @@ def capture_project(
             f"package_id={graph_node.key.package_id} "
             f"context={graph_node.key.context} consumer={graph_node.consumer}",
         )
-    build_order = parse_build_order_metadata(metadata_paths.build_order)
-    validate_capture_graph(graph, build_order, capture)
+    validate_capture_graph(graph, capture)
     log_event(
         "CAPTURE",
-        f"Validated capture graph: nodes={len(graph.nodes_by_id)} "
-        f"build_order_packages={len(build_order.packages)}",
+        f"Validated capture graph: nodes={len(graph.nodes_by_id)}",
     )
     return capture

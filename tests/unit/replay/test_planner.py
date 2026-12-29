@@ -90,7 +90,6 @@ def test_replay_plan_preserves_shared_roots_and_raw_capture(
         sources={"main": frozen_source},
         generated={"main": generated_source},
         graph_path=layout.staging / "metadata" / "graph.json",
-        build_order_path=layout.staging / "metadata" / "build-order.json",
         lockfile_path=layout.staging / "metadata" / "conan.lock",
     )
     original_commands = [operation.command for operation in capture.operations]
@@ -189,7 +188,6 @@ def test_planner_filters_host_environment_and_applies_config_overrides(
         sources={"main": frozen_source},
         generated={},
         graph_path=layout.staging / "metadata" / "graph.json",
-        build_order_path=layout.staging / "metadata" / "build-order.json",
         lockfile_path=layout.staging / "metadata" / "conan.lock",
     )
 

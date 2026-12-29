@@ -20,8 +20,7 @@ def test_planner_uses_node_scoped_roots_for_shared_source_folder(
     project.mkdir()
     (project / "conanfile.py").write_text("", encoding="utf-8")
     export_data["project"] = {
-        "recipe": "./project/conanfile.py",
-        "source_root": "./project",
+        "root": "./project",
     }
     loaded = load_config(make_config_file(export_data))
     layout = ExportLayout.create(loaded, temp_root=tmp_path / "automatic")
@@ -92,7 +91,6 @@ def test_planner_uses_node_scoped_roots_for_shared_source_folder(
         sources=sources,
         generated=generated,
         graph_path=layout.staging / "metadata" / "graph.json",
-        build_order_path=layout.staging / "metadata" / "build-order.json",
         lockfile_path=layout.staging / "metadata" / "conan.lock",
     )
 
@@ -125,8 +123,7 @@ def test_planner_replays_package_only_node_and_skips_empty_build_phase(
     project.mkdir()
     (project / "conanfile.py").write_text("", encoding="utf-8")
     export_data["project"] = {
-        "recipe": "./project/conanfile.py",
-        "source_root": "./project",
+        "root": "./project",
     }
     loaded = load_config(make_config_file(export_data))
     layout = ExportLayout.create(loaded, temp_root=tmp_path / "automatic")
@@ -181,7 +178,6 @@ def test_planner_replays_package_only_node_and_skips_empty_build_phase(
         sources={node.stable_id: source},
         generated={},
         graph_path=layout.staging / "metadata" / "graph.json",
-        build_order_path=layout.staging / "metadata" / "build-order.json",
         lockfile_path=layout.staging / "metadata" / "conan.lock",
     )
 

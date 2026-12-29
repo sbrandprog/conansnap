@@ -26,8 +26,22 @@ class StrictModel(BaseModel):
 
 
 class ProjectConfig(StrictModel):
-    recipe: NonEmptyString
-    source_root: NonEmptyString | None = None
+    root: NonEmptyString
+    recipe: NonEmptyString = "conanfile.py"
+
+    @field_validator("recipe")
+    @classmethod
+    def validate_recipe(cls, value: str) -> str:
+        posix_path = PurePosixPath(value)
+        windows_path = PureWindowsPath(value)
+        if (
+            posix_path.is_absolute()
+            or windows_path.is_absolute()
+            or windows_path.root
+            or windows_path.drive
+        ):
+            raise ValueError("'recipe' must be a relative path")
+        return value
 
 
 class ConanProfilesConfig(StrictModel):

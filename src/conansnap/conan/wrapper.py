@@ -40,7 +40,7 @@ def run_conan(
     arguments: list[str],
     trace_path: Path | None = None,
     staging_root: Path | None = None,
-    main_source_root: Path | None = None,
+    main_project_root: Path | None = None,
 ) -> int:
     child_log = (
         open_child_action_log(staging_root)
@@ -49,7 +49,7 @@ def run_conan(
     )
     with activate_action_log(child_log):
         try:
-            return _run_conan_inner(arguments, trace_path, staging_root, main_source_root)
+            return _run_conan_inner(arguments, trace_path, staging_root, main_project_root)
         except BaseException as exc:
             child_log.log_exception(exc)
             raise
@@ -61,7 +61,7 @@ def _run_conan_inner(
     arguments: list[str],
     trace_path: Path | None,
     staging_root: Path | None,
-    main_source_root: Path | None,
+    main_project_root: Path | None,
 ) -> int:
     validate_runtime()
     capture: CaptureStaging | None
@@ -72,8 +72,8 @@ def _run_conan_inner(
         capture = CaptureStaging(staging_root)
         recorder = capture.recorder
     elif trace_path is not None:
-        if main_source_root is not None:
-            raise ExportError("Main source root requires staging capture mode")
+        if main_project_root is not None:
+            raise ExportError("Project root requires staging capture mode")
         capture = None
         recorder = TraceRecorder(trace_path)
     else:
@@ -85,7 +85,7 @@ def _run_conan_inner(
             TraceState(
                 recorder=recorder,
                 capture=capture,
-                main_source_root=str(main_source_root) if main_source_root else None,
+                main_project_root=str(main_project_root) if main_project_root else None,
             )
         )
     try:
@@ -115,7 +115,7 @@ def build_parser() -> argparse.ArgumentParser:
     mode.add_argument("--trace", type=Path)
     mode.add_argument("--staging", type=Path)
     mode.add_argument("--plain", action="store_true")
-    parser.add_argument("--main-source-root", type=Path)
+    parser.add_argument("--main-project-root", type=Path)
     parser.add_argument("conan_args", nargs=argparse.REMAINDER)
     return parser
 
@@ -130,7 +130,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             conan_args,
             trace_path=args.trace,
             staging_root=args.staging,
-            main_source_root=args.main_source_root,
+            main_project_root=args.main_project_root,
         )
     except ConansnapError as exc:
         traceback.print_exception(exc, file=sys.stderr)

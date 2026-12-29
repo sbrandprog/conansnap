@@ -110,8 +110,7 @@ def test_stage13_every_normative_file_api_replays_through_two_verifies(
     shutil.copytree(fixture_root / "conan_config", tmp_path / "conan-config")
     (tmp_path / "conan.lock").write_text('{"version": "0.5"}\n', encoding="utf-8")
     export_data["project"] = {
-        "recipe": "./file api project/conanfile.py",
-        "source_root": "./file api project",
+        "root": "./file api project",
     }
     export_data["output"] = "./snapshot output"
     export_data["conan_home"] = {

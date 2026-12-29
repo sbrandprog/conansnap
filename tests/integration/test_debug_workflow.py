@@ -19,8 +19,7 @@ def test_debug_creation_failure_happens_before_output_and_source_build(
 ) -> None:
     config_data["debug"] = {"enabled": True}
     config_data["project"] = {
-        "recipe": "./project/conanfile.py",
-        "source_root": "./project",
+        "root": "./project",
     }
     loaded = load_config(make_config_file(config_data))
     layout = ExportLayout.create(

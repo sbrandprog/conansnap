@@ -11,7 +11,7 @@ from conansnap.tracing.recorder import TraceRecorder
 class TraceState:
     recorder: TraceRecorder
     capture: CaptureStaging | None = None
-    main_source_root: str | None = None
+    main_project_root: str | None = None
     node: NodeContext | None = None
     phase: str | None = None
     operation_depth: int = 0

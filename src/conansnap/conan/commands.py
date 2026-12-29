@@ -82,10 +82,6 @@ class ConanCommandRunner:
         return result
 
     def _run_label(self, arguments: list[str]) -> str:
-        if arguments[:2] == ["graph", "info"]:
-            return "conan-graph-info"
-        if arguments[:2] == ["graph", "build-order"]:
-            return "conan-graph-build-order"
         if arguments[:2] == ["config", "install"]:
             return "conan-config-install"
         return "conan-command"
@@ -123,7 +119,7 @@ class ConanCommandRunner:
         arguments: list[str],
         home: Path,
         staging_root: Path,
-        main_source_root: Path,
+        main_project_root: Path,
     ) -> ConanCommandResult:
         command = [
             sys.executable,
@@ -131,8 +127,8 @@ class ConanCommandRunner:
             "conansnap.conan.wrapper",
             "--staging",
             str(staging_root),
-            "--main-source-root",
-            str(main_source_root),
+            "--main-project-root",
+            str(main_project_root),
             "--",
             *arguments,
         ]

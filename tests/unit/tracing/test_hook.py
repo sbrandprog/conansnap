@@ -7,6 +7,7 @@ import pytest
 
 from conansnap.capture.generated import write_generated_capture_rules
 from conansnap.capture.staging import CaptureStaging
+from conansnap.errors import ExportError
 from conansnap.tracing.hook import (
     post_build,
     post_package,
@@ -79,6 +80,60 @@ def test_phase_wrapper_resets_state_without_fail_hook(
         assert state.node is None
     finally:
         clear_tracing()
+
+
+def test_main_source_root_must_be_inside_main_project_root(tmp_path: Path) -> None:
+    main_project_root = tmp_path / "project"
+    nested = main_project_root / "nested"
+    outside = tmp_path / "outside"
+    nested.mkdir(parents=True)
+    outside.mkdir()
+    build = tmp_path / "build"
+    generators = tmp_path / "generators"
+    build.mkdir()
+    generators.mkdir()
+    state = TraceState(TraceRecorder(tmp_path / "trace.jsonl"), main_project_root=str(main_project_root))
+    configure_tracing(state)
+    recipe = BuildRecipe(build, generators)
+    recipe._conan_is_consumer = True
+    recipe.source_folder = str(nested)
+    try:
+        pre_build(recipe)
+        recipe.source_folder = str(outside)
+        with pytest.raises(ExportError, match="outside project root"):
+            pre_build(recipe)
+    finally:
+        clear_tracing()
+
+
+def test_source_outside_main_project_root_is_not_staged(tmp_path: Path) -> None:
+    main_project_root = tmp_path / "project"
+    outside = tmp_path / "outside"
+    main_project_root.mkdir()
+    outside.mkdir()
+    (outside / "source.txt").write_text("outside", encoding="utf-8")
+    build = tmp_path / "build"
+    generators = tmp_path / "generators"
+    build.mkdir()
+    generators.mkdir()
+    staging_root = tmp_path / "staging"
+    staging = CaptureStaging(staging_root)
+    state = TraceState(
+        TraceRecorder(tmp_path / "trace.jsonl"),
+        capture=staging,
+        main_project_root=str(main_project_root),
+    )
+    configure_tracing(state)
+    recipe = BuildRecipe(build, generators)
+    recipe._conan_is_consumer = True
+    recipe.source_folder = str(outside)
+    try:
+        with pytest.raises(ExportError, match="outside project root"):
+            pre_build(recipe)
+    finally:
+        clear_tracing()
+
+    assert not (staging_root / "sources" / "main").exists()
 
 
 def test_post_build_reset_is_safe_after_method_wrapper(tmp_path: Path) -> None:

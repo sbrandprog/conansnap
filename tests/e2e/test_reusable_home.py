@@ -26,8 +26,9 @@ def test_reusable_home_with_existing_package_aliases(tmp_path: Path) -> None:
     runner.run(["config", "install", str(config_source), "--type", "dir"], home)
     dep = tmp_path / "dep"
     dep.mkdir()
+    source_counter = tmp_path / "source-invocations.txt"
     (dep / "conanfile.py").write_text(
-        """
+        f"""
 from conan import ConanFile
 from conan.tools.files import save
 import os
@@ -37,6 +38,11 @@ class DepRecipe(ConanFile):
     name = "dep"
     version = "1.0"
     settings = "os", "arch", "compiler", "build_type"
+
+    def source(self):
+        with open({str(source_counter)!r}, "a", encoding="utf-8") as stream:
+            stream.write("source\\n")
+        save(self, os.path.join(self.source_folder, "source-marker.txt"), "cached source")
 
     def package(self):
         save(self, os.path.join(self.package_folder, "lib", "dep.txt"), "dep")
@@ -90,7 +96,7 @@ class MainRecipe(ConanFile):
     output = tmp_path / "snapshot output"
     data: dict[str, Any] = {
         "version": 1,
-        "project": {"recipe": str(main / "conanfile.py"), "source_root": str(main)},
+        "project": {"root": str(main)},
         "output": str(output),
         "conan": {
             "lockfile": str(lockfile),
@@ -124,3 +130,6 @@ class MainRecipe(ConanFile):
             if path.is_file()
         )
         assert not any((output / "sources").glob("*/build"))
+
+    assert source_counter.read_text(encoding="utf-8") == "source\n"
+    assert any(path.name == "source-marker.txt" for path in home.rglob("*"))

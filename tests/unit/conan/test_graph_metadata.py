@@ -4,7 +4,6 @@ from pathlib import Path
 import pytest
 
 from conansnap.conan.metadata import (
-    parse_build_order_metadata,
     parse_graph_metadata,
     validate_capture_graph,
 )
@@ -33,6 +32,7 @@ def write_graph(path: Path) -> None:
                             "ref": "liba/1.0#rev",
                             "package_id": "lib-package",
                             "context": "host",
+                            "binary": "Build",
                             "dependencies": {"2": {"ref": "libb/1.0"}},
                         },
                         "2": {
@@ -41,48 +41,11 @@ def write_graph(path: Path) -> None:
                             "ref": "libb/1.0#revb",
                             "package_id": "libb-package",
                             "context": "build",
+                            "binary": "Build",
                             "dependencies": {},
                         },
                     }
                 }
-            }
-        ),
-        encoding="utf-8",
-    )
-
-
-def write_build_order(path: Path) -> None:
-    path.write_text(
-        json.dumps(
-            {
-                "order": [
-                    [
-                        {
-                            "ref": "libb/1.0#revb",
-                            "packages": [
-                                [
-                                    {
-                                        "package_id": "libb-package",
-                                        "context": "build",
-                                        "binary": "Build",
-                                    }
-                                ]
-                            ],
-                        },
-                        {
-                            "ref": "liba/1.0#rev",
-                            "packages": [
-                                [
-                                    {
-                                        "package_id": "lib-package",
-                                        "context": "host",
-                                        "binary": "Build",
-                                    }
-                                ]
-                            ],
-                        },
-                    ]
-                ]
             }
         ),
         encoding="utf-8",
@@ -120,19 +83,15 @@ def make_capture(tmp_path: Path, nodes: list[NodeContext]) -> RawCapture:
         sources={},
         generated={},
         graph_path=tmp_path / "graph.json",
-        build_order_path=tmp_path / "build-order.json",
         lockfile_path=tmp_path / "conan.lock",
     )
 
 
-def test_graph_and_build_order_metadata_are_parsed_and_validated(tmp_path: Path) -> None:
+def test_graph_metadata_is_parsed_and_validated(tmp_path: Path) -> None:
     graph_path = tmp_path / "graph.json"
-    order_path = tmp_path / "build-order.json"
     write_graph(graph_path)
-    write_build_order(order_path)
 
     graph = parse_graph_metadata(graph_path)
-    build_order = parse_build_order_metadata(order_path)
     capture = make_capture(
         tmp_path,
         [
@@ -142,22 +101,19 @@ def test_graph_and_build_order_metadata_are_parsed_and_validated(tmp_path: Path)
         ],
     )
 
-    validate_capture_graph(graph, build_order, capture)
+    validate_capture_graph(graph, capture)
 
     assert graph.consumer is not None
     assert graph.consumer.node_id == "0"
     assert len(graph.nodes_by_key) == 2
-    assert len(build_order.packages) == 2
+    assert sum(1 for node in graph.nodes_by_key.values() if node.requires_steps) == 2
 
 
-def test_build_order_requires_captured_node(tmp_path: Path) -> None:
+def test_graph_requires_captured_node(tmp_path: Path) -> None:
     graph_path = tmp_path / "graph.json"
-    order_path = tmp_path / "build-order.json"
     write_graph(graph_path)
-    write_build_order(order_path)
 
     graph = parse_graph_metadata(graph_path)
-    build_order = parse_build_order_metadata(order_path)
     capture = make_capture(
         tmp_path,
         [
@@ -166,17 +122,14 @@ def test_build_order_requires_captured_node(tmp_path: Path) -> None:
         ],
     )
 
-    with pytest.raises(ExportError, match="build-order requires a node that was not captured"):
-        validate_capture_graph(graph, build_order, capture)
+    with pytest.raises(ExportError, match="Conan graph requires a node that was not captured"):
+        validate_capture_graph(graph, capture)
 
 
 def test_unknown_captured_node_is_rejected(tmp_path: Path) -> None:
     graph_path = tmp_path / "graph.json"
-    order_path = tmp_path / "build-order.json"
     write_graph(graph_path)
-    write_build_order(order_path)
     graph = parse_graph_metadata(graph_path)
-    build_order = parse_build_order_metadata(order_path)
     capture = make_capture(
         tmp_path,
         [
@@ -188,7 +141,7 @@ def test_unknown_captured_node_is_rejected(tmp_path: Path) -> None:
     )
 
     with pytest.raises(ExportError, match="not present in Conan graph metadata"):
-        validate_capture_graph(graph, build_order, capture)
+        validate_capture_graph(graph, capture)
 
 
 def test_root_schema_and_editable_dependency_are_supported(tmp_path: Path) -> None:
@@ -213,6 +166,7 @@ def test_root_schema_and_editable_dependency_are_supported(tmp_path: Path) -> No
                             "ref": "editable/1.0#rev",
                             "package_id": "editable-package",
                             "context": "host",
+                            "binary": "Build",
                             "dependencies": {},
                         },
                     },
@@ -221,10 +175,7 @@ def test_root_schema_and_editable_dependency_are_supported(tmp_path: Path) -> No
         ),
         encoding="utf-8",
     )
-    order_path = tmp_path / "build-order.json"
-    order_path.write_text(json.dumps({"order": []}), encoding="utf-8")
     graph = parse_graph_metadata(graph_path)
-    build_order = parse_build_order_metadata(order_path)
     capture = make_capture(
         tmp_path,
         [
@@ -233,7 +184,7 @@ def test_root_schema_and_editable_dependency_are_supported(tmp_path: Path) -> No
         ],
     )
 
-    validate_capture_graph(graph, build_order, capture)
+    validate_capture_graph(graph, capture)
 
     assert graph.consumer is not None
     assert graph.consumer.node_id == "0"
@@ -262,6 +213,7 @@ def test_skipped_dependency_may_be_absent_from_capture(tmp_path: Path) -> None:
                             "ref": "lib/1.0#rev",
                             "package_id": "lib-package",
                             "context": "host",
+                            "binary": "Skip",
                             "dependencies": {},
                         },
                     },
@@ -270,16 +222,13 @@ def test_skipped_dependency_may_be_absent_from_capture(tmp_path: Path) -> None:
         ),
         encoding="utf-8",
     )
-    order_path = tmp_path / "build-order.json"
-    order_path.write_text(json.dumps({"order": []}), encoding="utf-8")
     graph = parse_graph_metadata(graph_path)
-    build_order = parse_build_order_metadata(order_path)
     capture = make_capture(
         tmp_path,
         [make_node("main/1.0", "main-package", "host", consumer=True)],
     )
 
-    validate_capture_graph(graph, build_order, capture)
+    validate_capture_graph(graph, capture)
 
 
 def test_duplicate_context_binary_is_allowed(tmp_path: Path) -> None:
@@ -303,6 +252,7 @@ def test_duplicate_context_binary_is_allowed(tmp_path: Path) -> None:
                             "ref": "lib/1.0#rev",
                             "package_id": "lib-package",
                             "context": "host",
+                            "binary": "Skip",
                             "dependencies": {},
                         },
                         "2": {
@@ -311,6 +261,7 @@ def test_duplicate_context_binary_is_allowed(tmp_path: Path) -> None:
                             "ref": "lib/1.0#rev",
                             "package_id": "lib-package",
                             "context": "build",
+                            "binary": "Build",
                             "dependencies": {},
                         },
                     }
@@ -319,32 +270,7 @@ def test_duplicate_context_binary_is_allowed(tmp_path: Path) -> None:
         ),
         encoding="utf-8",
     )
-    order_path = tmp_path / "build-order.json"
-    order_path.write_text(
-        json.dumps(
-            {
-                "order": [
-                    [
-                        {
-                            "ref": "lib/1.0#rev",
-                            "packages": [
-                                [
-                                    {
-                                        "package_id": "lib-package",
-                                        "context": "build",
-                                        "binary": "Build",
-                                    }
-                                ]
-                            ],
-                        }
-                    ]
-                ]
-            }
-        ),
-        encoding="utf-8",
-    )
     graph = parse_graph_metadata(graph_path)
-    build_order = parse_build_order_metadata(order_path)
     capture = make_capture(
         tmp_path,
         [
@@ -353,4 +279,4 @@ def test_duplicate_context_binary_is_allowed(tmp_path: Path) -> None:
         ],
     )
 
-    validate_capture_graph(graph, build_order, capture)
+    validate_capture_graph(graph, capture)

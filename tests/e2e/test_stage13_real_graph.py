@@ -52,7 +52,7 @@ def test_stage13_real_graph_two_verification_builds(tmp_path: Path, uvx_export: 
     )
     data = {
         "version": 1,
-        "project": {"recipe": str(main_recipe), "source_root": str(project / "main")},
+        "project": {"root": str(project / "main")},
         "output": str(tmp_path / "snapshot output"),
         "conan": {
             "lockfile": str(lockfile),

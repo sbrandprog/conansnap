@@ -63,14 +63,17 @@ class RecordingRunner(ConanCommandRunner):
         arguments: list[str],
         home: Path,
         staging_root: Path,
-        main_source_root: Path,
+        main_project_root: Path,
     ) -> ConanCommandResult:
         self.build_calls.append(arguments)
-        return super().run_capture(arguments, home, staging_root, main_source_root)
+        return super().run_capture(arguments, home, staging_root, main_project_root)
 
 
 def prepare(
-    export_data: dict[str, Any], make_config_file: Any, tmp_path: Path
+    export_data: dict[str, Any],
+    make_config_file: Any,
+    tmp_path: Path,
+    project_config: dict[str, Any] | None = None,
 ) -> tuple[Any, Any, RecordingRunner]:
     recipe_dir = tmp_path / "recipe"
     recipe_dir.mkdir()
@@ -80,10 +83,7 @@ def prepare(
     profile.parent.mkdir(parents=True)
     profile.write_text(PROFILE, encoding="utf-8")
     (tmp_path / "conan.lock").write_text('{"version": "0.5"}\n', encoding="utf-8")
-    export_data["project"] = {
-        "recipe": "./recipe/conanfile.py",
-        "source_root": "./recipe",
-    }
+    export_data["project"] = project_config or {"root": "./recipe"}
     export_data["conan_home"] = {
         "path": "./isolated-home",
         "config_install": [{"source": "./config-source", "type": "dir"}],
@@ -106,10 +106,12 @@ def test_single_conan_build_creates_raw_capture(
     assert runner.build_calls[0][0] == "build"
     assert "--build=*" in runner.build_calls[0]
     assert "--lockfile-out" in runner.build_calls[0]
-    assert len(runner.metadata_calls) == 2
-    assert runner.metadata_calls[0][:2] == ["graph", "info"]
-    assert runner.metadata_calls[1][:2] == ["graph", "build-order"]
-    assert runner.cleanup_calls == [["cache", "clean", "--source", "--build", "--temp"]]
+    assert ["--format=json", "--out-file"] == runner.build_calls[0][
+        runner.build_calls[0].index("--format=json") : runner.build_calls[0].index("--format=json") + 2
+    ]
+    assert str(layout.staging / "metadata" / "graph.json") in runner.build_calls[0]
+    assert runner.metadata_calls == []
+    assert runner.cleanup_calls == [["cache", "clean", "--build", "--temp"]]
     assert all(call[0] not in {"install", "create"} for call in runner.build_calls)
 
     assert len(capture.operations) == 2
@@ -121,7 +123,6 @@ def test_single_conan_build_creates_raw_capture(
     assert actual_marker.read_text(encoding="utf-8") == "changed"
     assert (capture.generated["main"] / "conan_toolchain.cmake").is_file()
     assert capture.graph_path.is_file()
-    assert capture.build_order_path.is_file()
     assert capture.lockfile_path.is_file()
     assert "generate" in [event.phase for event in capture.phase_events]
     assert capture.phase_events[-1].phase == "build"
@@ -138,20 +139,34 @@ def test_single_conan_build_creates_raw_capture(
     assert str(tmp_path / "recipe") not in relocated_toolchain.read_text(encoding="utf-8")
 
 
-def test_actual_main_source_root_mismatch_fails_before_build_commands(
+def test_nested_recipe_inside_main_project_root_is_allowed(
+    export_data: dict[str, Any], make_config_file: Any, tmp_path: Path
+) -> None:
+    loaded, layout, runner = prepare(
+        export_data,
+        make_config_file,
+        tmp_path,
+        project_config={"root": ".", "recipe": "recipe/conanfile.py"},
+    )
+
+    with conan_home_session(loaded, layout, UnixPlatform(), runner=runner) as home:
+        capture = capture_project(loaded, layout, UnixPlatform(), home)
+
+    assert capture.graph_path.is_file()
+    assert "main" in capture.sources
+
+
+def test_actual_main_source_root_outside_main_project_root_fails(
     export_data: dict[str, Any], make_config_file: Any, tmp_path: Path
 ) -> None:
     loaded, layout, runner = prepare(export_data, make_config_file, tmp_path)
-    loaded.config.project.source_root = str(tmp_path / "wrong-source")
+    loaded.config.project.root = str(tmp_path / "wrong-source")
 
     with conan_home_session(loaded, layout, UnixPlatform(), runner=runner) as home:
         runner.metadata_calls.clear()
-        with pytest.raises(ExportError, match="source root mismatch"):
+        with pytest.raises(ExportError, match="outside project root"):
             capture_project(loaded, layout, UnixPlatform(), home)
 
     assert len(runner.build_calls) == 1
-    trace = layout.staging / "trace.jsonl"
-    assert trace.is_file()
-    assert trace.read_text(encoding="utf-8") == ""
     actual_marker = tmp_path / "recipe" / "source-marker.txt"
     assert actual_marker.read_text(encoding="utf-8") == "original"

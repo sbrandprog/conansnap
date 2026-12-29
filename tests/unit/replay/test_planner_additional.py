@@ -68,7 +68,6 @@ def make_capture(
         sources={node.stable_id: frozen},
         generated=existing_generated or {},
         graph_path=layout.staging / "metadata" / "graph.json",
-        build_order_path=layout.staging / "metadata" / "build-order.json",
         lockfile_path=layout.staging / "metadata" / "conan.lock",
         additional_generated=additional,
     )
@@ -82,8 +81,7 @@ def make_layout(
 ) -> tuple[Any, ExportLayout]:
     export_data["generated_capture"] = rules
     export_data["project"] = {
-        "recipe": "./project/conanfile.py",
-        "source_root": "./project",
+        "root": "./project",
     }
     loaded = load_config(make_config_file(export_data))
     layout = ExportLayout.create(loaded, temp_root=tmp_path / "automatic")

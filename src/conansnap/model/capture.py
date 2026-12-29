@@ -51,7 +51,6 @@ class RawCapture:
     sources: dict[str, Path]
     generated: dict[str, Path]
     graph_path: Path
-    build_order_path: Path
     lockfile_path: Path
     package_aliases: dict[str, tuple[Path, ...]] = field(default_factory=dict)
     additional_generated: tuple[AdditionalGeneratedTemplate, ...] = ()
@@ -109,7 +108,6 @@ class RawCapture:
             sources=sources,
             generated=generated,
             graph_path=staging_root / "metadata" / "graph.json",
-            build_order_path=staging_root / "metadata" / "build-order.json",
             lockfile_path=staging_root / "metadata" / "conan.lock",
             package_aliases={key: tuple(value) for key, value in aliases.items()},
             additional_generated=tuple(additional_generated),

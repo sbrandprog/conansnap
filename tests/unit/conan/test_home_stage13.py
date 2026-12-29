@@ -50,7 +50,6 @@ def make_raw_capture(staging_root: Path) -> RawCapture:
         sources={},
         generated={},
         graph_path=staging_root / "metadata" / "graph.json",
-        build_order_path=staging_root / "metadata" / "build-order.json",
         lockfile_path=staging_root / "metadata" / "conan.lock",
     )
 
@@ -71,13 +70,34 @@ def test_raw_capture_registration_cleans_build_results_and_preserves_permanent_c
     session.cleanup()
 
     assert runner.calls == [
-        (["cache", "clean", "--source", "--build", "--temp"], session.path)
+        (["cache", "clean", "--build", "--temp"], session.path)
     ]
     assert runner.cleaned is True
     assert session.build_results_pending is False
     assert session.marker.is_file()
     assert profile.read_text(encoding="utf-8") == "permanent profile"
     assert package.read_text(encoding="utf-8") == "permanent package"
+
+
+def test_cleanup_does_not_delete_source_cache(tmp_path: Path) -> None:
+    class SourceDeletingRunner(FakeRunner):
+        def run(self, arguments: list[str], home: Path) -> ConanCommandResult:
+            if arguments[:2] == ["cache", "clean"] and "--source" in arguments:
+                (home / "source-cache.txt").unlink(missing_ok=True)
+            return super().run(arguments, home)
+
+    runner = SourceDeletingRunner()
+    session = make_session(tmp_path, runner)
+    source_cache = session.path / "source-cache.txt"
+    source_cache.write_text("cached source", encoding="utf-8")
+
+    session.register_build_results(tmp_path / "partial staging")
+    session.cleanup()
+
+    assert runner.calls == [
+        (["cache", "clean", "--build", "--temp"], session.path)
+    ]
+    assert source_cache.read_text(encoding="utf-8") == "cached source"
 
 
 def test_cleanup_is_best_effort_combines_errors_and_can_be_retried(tmp_path: Path) -> None:

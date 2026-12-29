@@ -13,16 +13,18 @@ def _validate_main_source(node: NodeContext) -> None:
     if (
         state is None
         or not node.consumer
-        or state.main_source_root is None
+        or state.main_project_root is None
         or node.source_folder is None
     ):
         return
-    expected = Path(state.main_source_root).resolve(strict=False)
+    main_project_root = Path(state.main_project_root).resolve(strict=False)
     actual = Path(node.source_folder).resolve(strict=False)
-    if actual != expected:
+    try:
+        actual.relative_to(main_project_root)
+    except ValueError as exc:
         raise ExportError(
-            f"Main project source root mismatch: configured {expected}, actual {actual}"
-        )
+            f"Main project source root {actual} is outside project root {main_project_root}"
+        ) from exc
 
 
 def _enter(conanfile: Any, phase: str) -> None:
@@ -80,6 +82,7 @@ def _capture_source(conanfile: Any) -> None:
     state = get_tracing_state()
     if state is not None and state.capture is not None:
         node = NodeContext.from_conanfile(conanfile)
+        _validate_main_source(node)
         log_event(
             "STAGING",
             f"Capturing frozen source for {node.reference}",

@@ -34,8 +34,7 @@ def test_second_verification_failure_is_not_published(
     assert previous in original
     recipe.write_text(original.replace(previous, replacement), encoding="utf-8")
     export_data["project"] = {
-        "recipe": "./project with spaces/conanfile.py",
-        "source_root": "./project with spaces",
+        "root": "./project with spaces",
     }
     export_data["output"] = "./snapshot output"
     export_data["conan_home"] = {
