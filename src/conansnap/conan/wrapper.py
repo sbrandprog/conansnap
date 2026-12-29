@@ -1,5 +1,6 @@
 import argparse
 import sys
+import traceback
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -132,7 +133,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             main_source_root=args.main_source_root,
         )
     except ConansnapError as exc:
-        print(f"conansnap wrapper: error: {exc}", file=sys.stderr)
+        traceback.print_exception(exc, file=sys.stderr)
         return exc.exit_code
 
 
