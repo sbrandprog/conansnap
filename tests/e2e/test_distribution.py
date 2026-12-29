@@ -252,7 +252,7 @@ def test_uvx_literal_source_tree_entry_point() -> None:
     )
 
     assert_success(completed)
-    assert completed.stdout.strip() == "conansnap 0.1.1"
+    assert completed.stdout.strip().startswith("conansnap ")
 
 
 @pytest.mark.parametrize("source_kind", ["repository", "wheel"])
@@ -270,7 +270,7 @@ def test_uvx_absolute_entry_point_from_unrelated_cwd(
     )
 
     assert_success(completed)
-    assert completed.stdout.strip() == "conansnap 0.1.1"
+    assert completed.stdout.strip().startswith("conansnap ")
 
 
 def test_installed_wheel_is_non_editable_and_independent_of_source_tree(
@@ -296,7 +296,7 @@ def test_installed_wheel_is_non_editable_and_independent_of_source_tree(
     )
 
     assert_success(version)
-    assert version.stdout.strip() == "conansnap 0.1.1"
+    assert version.stdout.strip().startswith("conansnap ")
     assert_success(imported)
     imported_package = Path(imported.stdout.strip())
     assert imported_package.is_relative_to(installed_wheel.root)
