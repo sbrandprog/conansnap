@@ -1,5 +1,5 @@
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, cast
 
@@ -168,6 +168,7 @@ def parse_graph_metadata(graph_path: Path) -> GraphMetadata:
         root_ids.add(root)
     nodes_by_id: dict[str, GraphNode] = {}
     nodes_by_key: dict[NodeKey, GraphNode] = {}
+    node_aliases: dict[str, str] = {}
     consumer: GraphNode | None = None
     for raw_id, raw_node in raw_nodes.items():
         if not isinstance(raw_node, dict):
@@ -208,19 +209,58 @@ def parse_graph_metadata(graph_path: Path) -> GraphMetadata:
             package_folder=_optional_folder(raw_node.get("package_folder")),
             consumer=is_consumer,
         )
-        nodes_by_id[node_id] = node
-        if not is_consumer:
-            previous = nodes_by_key.get(node.key)
-            if previous is not None and previous.node_id != node.node_id:
-                raise ExportError(
-                    f"Duplicate Conan graph node identity in {graph_path}: "
-                    f"{node.key.reference} ({node.key.context}, package {node.key.package_id})"
-                )
+        if is_consumer:
+            nodes_by_id[node_id] = node
+            node_aliases[str(raw_id)] = node_id
+            node_aliases[node_id] = node_id
+            if consumer is None:
+                consumer = node
+            continue
+        previous = nodes_by_key.get(node.key)
+        if previous is None:
             nodes_by_key[node.key] = node
-        elif consumer is None:
-            consumer = node
+            nodes_by_id[node_id] = node
+            node_aliases[str(raw_id)] = node_id
+            node_aliases[node_id] = node_id
+            continue
+        node_aliases[str(raw_id)] = previous.node_id
+        node_aliases[node_id] = previous.node_id
+        merged_dependency_ids = tuple(
+            dict.fromkeys((*previous.dependency_ids, *node.dependency_ids))
+        )
+        merged_skipped = previous.skipped_dependency_ids | node.skipped_dependency_ids
+        if (
+            merged_dependency_ids != previous.dependency_ids
+            or merged_skipped != previous.skipped_dependency_ids
+        ):
+            merged = replace(
+                previous,
+                dependency_ids=merged_dependency_ids,
+                skipped_dependency_ids=frozenset(merged_skipped),
+            )
+            nodes_by_key[previous.key] = merged
+            nodes_by_id[previous.node_id] = merged
     if consumer is None:
         raise ExportError(f"Conan graph does not contain a main consumer node: {graph_path}")
+    for node_id, node in list(nodes_by_id.items()):
+        dependency_ids = tuple(
+            dict.fromkeys(node_aliases.get(dep, dep) for dep in node.dependency_ids)
+        )
+        skipped = frozenset(
+            node_aliases.get(dep, dep) for dep in node.skipped_dependency_ids
+        )
+        if dependency_ids == node.dependency_ids and skipped == node.skipped_dependency_ids:
+            continue
+        updated = replace(
+            node,
+            dependency_ids=dependency_ids,
+            skipped_dependency_ids=skipped,
+        )
+        nodes_by_id[node_id] = updated
+        if not updated.consumer and updated.key in nodes_by_key:
+            nodes_by_key[updated.key] = updated
+        if consumer is not None and consumer.node_id == node_id:
+            consumer = updated
     return GraphMetadata(
         nodes_by_id=nodes_by_id,
         nodes_by_key=nodes_by_key,

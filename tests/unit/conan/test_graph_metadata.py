@@ -9,7 +9,7 @@ from conansnap.conan.metadata import (
 )
 from conansnap.errors import ExportError
 from conansnap.model.capture import PhaseEvent, RawCapture
-from conansnap.model.graph import NodeContext
+from conansnap.model.graph import NodeContext, NodeKey
 
 
 def write_graph(path: Path) -> None:
@@ -229,6 +229,164 @@ def test_skipped_dependency_may_be_absent_from_capture(tmp_path: Path) -> None:
     )
 
     validate_capture_graph(graph, capture)
+
+
+def test_duplicate_tool_requires_nodes_with_identical_identity_are_deduplicated(
+    tmp_path: Path,
+) -> None:
+    graph_path = tmp_path / "graph.json"
+    graph_path.write_text(
+        json.dumps(
+            {
+                "graph": {
+                    "nodes": {
+                        "0": {
+                            "id": "0",
+                            "recipe": "Consumer",
+                            "ref": "main/1.0",
+                            "package_id": "main-package",
+                            "context": "host",
+                            "dependencies": {"1": {"ref": "liba/1.0"}, "4": {"ref": "libb/1.0"}},
+                        },
+                        "1": {
+                            "id": "1",
+                            "recipe": "Cache",
+                            "ref": "liba/1.0#reva",
+                            "package_id": "liba-package",
+                            "context": "host",
+                            "binary": "Build",
+                            "dependencies": {"2": {"ref": "common/1.0"}, "3": {"ref": "tool/1.0"}},
+                        },
+                        "2": {
+                            "id": "2",
+                            "recipe": "Cache",
+                            "ref": "common/1.0#revc",
+                            "package_id": "common-package",
+                            "context": "host",
+                            "binary": "Build",
+                            "dependencies": {},
+                        },
+                        "3": {
+                            "id": "3",
+                            "recipe": "Cache",
+                            "ref": "tool/1.0#revt",
+                            "package_id": "tool-package",
+                            "context": "build",
+                            "binary": "Build",
+                            "dependencies": {},
+                        },
+                        "4": {
+                            "id": "4",
+                            "recipe": "Cache",
+                            "ref": "libb/1.0#revb",
+                            "package_id": "libb-package",
+                            "context": "host",
+                            "binary": "Build",
+                            "dependencies": {"2": {"ref": "common/1.0"}, "5": {"ref": "tool/1.0"}},
+                        },
+                        "5": {
+                            "id": "5",
+                            "recipe": "Cache",
+                            "ref": "tool/1.0#revt",
+                            "package_id": "tool-package",
+                            "context": "build",
+                            "binary": "Build",
+                            "dependencies": {},
+                        },
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    graph = parse_graph_metadata(graph_path)
+    capture = make_capture(
+        tmp_path,
+        [
+            make_node("main/1.0", "main-package", "host", consumer=True),
+            make_node("liba/1.0#reva", "liba-package", "host"),
+            make_node("libb/1.0#revb", "libb-package", "host"),
+            make_node("common/1.0#revc", "common-package", "host"),
+            make_node("tool/1.0#revt", "tool-package", "build"),
+        ],
+    )
+
+    validate_capture_graph(graph, capture)
+
+    tool_key = NodeKey("tool/1.0#revt", "tool-package", "build")
+    assert graph.nodes_by_key[tool_key].node_id == "3"
+    assert len(graph.nodes_by_id) == 5
+    assert "5" not in graph.nodes_by_id
+    assert set(graph.nodes_by_id["1"].dependency_ids) == {"2", "3"}
+    assert set(graph.nodes_by_id["4"].dependency_ids) == {"2", "3"}
+
+
+def test_tool_requires_with_different_recipe_revisions_are_not_merged(
+    tmp_path: Path,
+) -> None:
+    graph_path = tmp_path / "graph.json"
+    graph_path.write_text(
+        json.dumps(
+            {
+                "graph": {
+                    "nodes": {
+                        "0": {
+                            "id": "0",
+                            "recipe": "Consumer",
+                            "ref": "main/1.0",
+                            "package_id": "main-package",
+                            "context": "host",
+                            "dependencies": {"1": {"ref": "liba/1.0"}, "2": {"ref": "libb/1.0"}},
+                        },
+                        "1": {
+                            "id": "1",
+                            "recipe": "Cache",
+                            "ref": "liba/1.0#reva",
+                            "package_id": "liba-package",
+                            "context": "host",
+                            "binary": "Build",
+                            "dependencies": {"3": {"ref": "tool/1.0"}},
+                        },
+                        "2": {
+                            "id": "2",
+                            "recipe": "Cache",
+                            "ref": "libb/1.0#revb",
+                            "package_id": "libb-package",
+                            "context": "host",
+                            "binary": "Build",
+                            "dependencies": {"4": {"ref": "tool/1.0"}},
+                        },
+                        "3": {
+                            "id": "3",
+                            "recipe": "Cache",
+                            "ref": "tool/1.0#rev1",
+                            "package_id": "tool-package",
+                            "context": "build",
+                            "binary": "Build",
+                            "dependencies": {},
+                        },
+                        "4": {
+                            "id": "4",
+                            "recipe": "Cache",
+                            "ref": "tool/1.0#rev2",
+                            "package_id": "tool-package",
+                            "context": "build",
+                            "binary": "Build",
+                            "dependencies": {},
+                        },
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    graph = parse_graph_metadata(graph_path)
+
+    assert NodeKey("tool/1.0#rev1", "tool-package", "build") in graph.nodes_by_key
+    assert NodeKey("tool/1.0#rev2", "tool-package", "build") in graph.nodes_by_key
+    assert len(graph.nodes_by_id) == 5
 
 
 def test_duplicate_context_binary_is_allowed(tmp_path: Path) -> None:
