@@ -19,8 +19,8 @@ from conansnap.tracing.state import TraceState, clear_tracing, configure_tracing
 
 
 def validate_runtime() -> None:
-    if sys.version_info.major == 3 and sys.version_info.minor < 12:
-        raise ExportError("Conansnap requires Python >= 3.12")
+    if (sys.version_info.major, sys.version_info.minor) != (3, 12):
+        raise ExportError("Conansnap requires Python 3.12")
     try:
         from conan import __version__
     except ImportError as exc:

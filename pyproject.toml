@@ -3,7 +3,7 @@ name = "conansnap"
 version = "0.1.1"
 description = "Export Conan 2 projects into self-contained source snapshots"
 readme = "README.md"
-requires-python = ">=3.12"
+requires-python = "==3.12.*"
 dependencies = [
     "conan>=2.33.0,<3.0.0",
     "packaging>=24.0,<27.0",

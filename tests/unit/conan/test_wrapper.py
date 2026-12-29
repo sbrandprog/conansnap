@@ -7,16 +7,17 @@ from conansnap.conan import wrapper
 from conansnap.errors import ExportError
 
 
+@pytest.mark.parametrize("major, minor", [(3, 11), (3, 13), (4, 12)])
 def test_validate_runtime_rejects_unsupported_python(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, major: int, minor: int
 ) -> None:
     monkeypatch.setattr(
         wrapper.sys,
         "version_info",
-        SimpleNamespace(major=3, minor=11),
+        SimpleNamespace(major=major, minor=minor),
     )
 
-    with pytest.raises(ExportError, match="Python >= 3.12"):
+    with pytest.raises(ExportError, match="Python 3.12"):
         wrapper.validate_runtime()
 
 

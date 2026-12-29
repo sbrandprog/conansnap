@@ -232,7 +232,7 @@ def test_fresh_wheel_contains_all_runtime_resources_and_metadata(built_wheel: Pa
     project = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
     assert metadata["Name"] == "conansnap"
     assert metadata["Version"] == project["version"]
-    assert metadata["Requires-Python"] == ">=3.12"
+    assert metadata["Requires-Python"] == "==3.12.*"
     expected_dependencies = {
         canonicalize_name(Requirement(value).name) for value in project["dependencies"]
     }

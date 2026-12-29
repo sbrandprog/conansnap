@@ -7,7 +7,7 @@ The exporter performs one fully traced `conan build`, generates a source-only sn
 ## Supported environment
 
 - Linux; Windows and macOS are not supported in the current version.
-- Python 3.12 or newer and `uv` for the exporter.
+- Python 3.12 and `uv` for the exporter.
 - Conan `>=2.33.0,<3.0.0`, installed from the distribution dependencies.
 - Bash `>=4.4`, a compiler toolchain, and compatible CMake and Ninja/Make installations for snapshot builds.
 
@@ -39,7 +39,7 @@ The complete configuration schema and behavioral contract are in `spec/domains/C
 
 ## Development
 
-Python 3.12 or newer and `uv` are required.
+Python 3.12 and `uv` are required.
 
 ```bash
 uv sync
